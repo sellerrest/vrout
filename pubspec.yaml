@@ -1,0 +1,31 @@
+﻿name: vrout
+description: VPN client with visual routing.
+publish_to: 'none'
+version: 0.11.12+35
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  crypto: ^3.0.7
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope.ttf
+    - family: Vrout Flags
+      fonts:
+        - asset: assets/fonts/VroutFlags.ttf
+  assets:
+    - assets/fonts/Manrope-OFL.txt
+    - assets/fonts/Noto-Emoji-OFL.txt
+    - assets/fonts/Square-Flags-MIT.txt
