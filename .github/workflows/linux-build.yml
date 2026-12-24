@@ -37,9 +37,8 @@ jobs:
         run: |
           mkdir -p build/core build/dist
           curl --fail --location --retry 3 --silent --show-error \
-            https://github.com/sellerrest/vrout/releases/download/v0.11.28/vrout-0.11.28-windows-x64.zip \
-            -o build/core/windows.zip
-          unzip -p build/core/windows.zip licenses/mihomo-v1.19.34-vrout-source.tar.gz > build/core/mihomo.tar.gz
+            https://github.com/sellerrest/vrout/releases/download/v0.11.28/mihomo-v1.19.34-vrout-source.tar.gz \
+            -o build/core/mihomo.tar.gz
           echo 'a3a827a398ddd1af16d0deb22c48aba97327c303a1ef80d35aa4710795f2bec6  build/core/mihomo.tar.gz' | sha256sum -c -
           tar -xzf build/core/mihomo.tar.gz -C build/core
           (
