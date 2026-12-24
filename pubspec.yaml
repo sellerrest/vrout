@@ -1,7 +1,7 @@
 name: vrout
 description: VPN client with visual routing.
 publish_to: 'none'
-version: 0.11.28+51
+version: 0.11.29+52
 
 environment:
   sdk: ^3.14.4

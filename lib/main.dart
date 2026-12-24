@@ -407,9 +407,7 @@ class _WorkspaceState extends State<Workspace> {
       final path = await Mihomo.findCore(configured);
       if (path != null) {
         version = await WindowsUpdate.versionOf(path);
-        final bundled = File(
-          '${File(Platform.resolvedExecutable).parent.path}/mihomo.exe',
-        );
+        final bundled = bundledMihomo;
         if (await bundled.exists() &&
             await FileSystemEntity.identical(path, bundled.path) &&
             version == bundledCoreVersion.split('-').first) {
@@ -426,7 +424,9 @@ class _WorkspaceState extends State<Workspace> {
 
   Future<void> refreshUpdates() => updateCheck ??= Future.wait<void>([
     refreshCoreVersion(),
-    for (final component in UpdateComponent.values) checkUpdate(component),
+    for (final component in UpdateComponent.values)
+      if (Platform.isWindows || component == UpdateComponent.rules)
+        checkUpdate(component),
   ]).then<void>((_) {}).whenComplete(() => updateCheck = null);
 
   Future<void> checkUpdate(UpdateComponent component) async {
@@ -452,6 +452,16 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<void> openUpdate(UpdateComponent component) async {
+    if (!Platform.isWindows && component != UpdateComponent.rules) {
+      try {
+        await WindowsNetwork.openUrl(
+          'https://github.com/${component.owner}/${component.repo}/releases',
+        );
+      } on Exception {
+        message('Не удалось открыть страницу релизов.');
+      }
+      return;
+    }
     if (busy || importing || pinging.isNotEmpty || checkingUpdates.isNotEmpty) {
       return;
     }
@@ -2055,8 +2065,11 @@ class _WorkspaceState extends State<Workspace> {
                   onAddOutput: busy ? null : addOutput,
                   onEditInbound: editInbound,
                   onRemoveInbound: removeInbound,
-                  onTunToggle: busy ? null : () => toggleInput(tun: true),
-                  onSystemProxyToggle: busy
+                  onTunToggle: busy || (!Platform.isWindows && !routing.tun)
+                      ? null
+                      : () => toggleInput(tun: true),
+                  onSystemProxyToggle:
+                      busy || (!Platform.isWindows && !routing.systemProxy)
                       ? null
                       : () => toggleInput(tun: false),
                   onDnsSettings: editDns,

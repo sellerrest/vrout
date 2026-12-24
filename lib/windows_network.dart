@@ -18,8 +18,22 @@ class WindowsNetwork {
   static Future<bool> elevateOnStartup({required bool reconnect}) async =>
       await channel.invokeMethod<bool>('elevateOnStartup', reconnect) == true;
 
-  static Future<void> openUrl(String url) =>
-      channel.invokeMethod<void>('openUrl', url);
+  static Future<void> openUrl(String url) async {
+    if (Platform.isWindows) {
+      await channel.invokeMethod<void>('openUrl', url);
+      return;
+    }
+    final result = await Process.run(
+      Platform.isMacOS ? '/usr/bin/open' : 'xdg-open',
+      [url],
+    );
+    if (result.exitCode != 0) {
+      throw PlatformException(
+        code: 'openUrl',
+        message: result.stderr.toString(),
+      );
+    }
+  }
 
   Future<void> recover(File journal) async {
     if (!Platform.isWindows || !await journal.exists()) return;

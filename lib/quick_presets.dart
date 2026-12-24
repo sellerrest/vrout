@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+
 import 'glass_select.dart';
 
 import 'routing.dart';
@@ -61,7 +64,7 @@ enum QuickPreset {
       placed: [vpn],
       fallback: this == QuickPreset.games ? RouteTarget.direct : vpn,
       dns: current.dns.withTarget(vpn),
-      tun: true,
+      tun: Platform.isWindows,
     );
   }
 }
@@ -91,7 +94,8 @@ class _QuickPresetDialogState extends State<QuickPresetDialog> {
           decoration: const InputDecoration(labelText: 'Сценарий'),
           items: [
             for (final mode in QuickPreset.values)
-              DropdownMenuItem(value: mode, child: Text(mode.label)),
+              if (Platform.isWindows || mode != QuickPreset.games)
+                DropdownMenuItem(value: mode, child: Text(mode.label)),
           ],
           onChanged: (value) => setState(() => preset = value ?? preset),
         ),
@@ -119,7 +123,7 @@ class _QuickPresetDialogState extends State<QuickPresetDialog> {
           'Пресет заменит правила и выходы выбранной конфигурации.',
           style: caption,
         ),
-        if (!widget.routing.tun)
+        if (Platform.isWindows && !widget.routing.tun)
           const Text('Сценарий включает TUN.', style: caption),
       ],
     ),

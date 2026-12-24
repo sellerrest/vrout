@@ -12,13 +12,30 @@ import 'telemetry.dart';
 import 'windows_network.dart';
 
 final applicationDirectory = File(Platform.resolvedExecutable).parent;
+final bundledMihomo = File(
+  '${applicationDirectory.path}/${Platform.isWindows ? 'mihomo.exe' : 'mihomo'}',
+);
 final isPortable =
     Platform.isWindows &&
     File('${applicationDirectory.path}/vrout.portable').existsSync();
-final dataPath = isPortable
-    ? '${applicationDirectory.path}${Platform.pathSeparator}userdata'
-    : '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
-          '${Platform.pathSeparator}vrout';
+final dataPath = _dataPath();
+
+String _dataPath() {
+  if (isPortable) return '${applicationDirectory.path}\\userdata';
+  final environment = Platform.environment;
+  final home = environment['HOME'];
+  final base = switch (Platform.operatingSystem) {
+    'windows' => environment['LOCALAPPDATA'],
+    'macos' when home != null => '$home/Library/Application Support',
+    'linux' => switch (environment['XDG_DATA_HOME']) {
+      final path? when path.startsWith('/') => path,
+      _ when home != null => '$home/.local/share',
+      _ => null,
+    },
+    _ => null,
+  };
+  return '${base ?? Directory.systemTemp.path}${Platform.pathSeparator}vrout';
+}
 
 class MihomoException implements Exception {
   const MihomoException(this.message, {this.needsElevation = false});
@@ -77,9 +94,9 @@ class Mihomo {
       );
       return await file.exists() ? file.absolute.path : null;
     }
+    if (await bundledMihomo.exists()) return bundledMihomo.absolute.path;
     final name = Platform.isWindows ? 'mihomo.exe' : 'mihomo';
     final directories = [
-      File(Platform.resolvedExecutable).parent.path,
       Directory.current.path,
       dataPath,
       ...(Platform.environment['PATH'] ?? '').split(
@@ -98,7 +115,7 @@ class Mihomo {
   static Future<String> _requireCore(String path) async =>
       await findCore(path) ??
       (throw const MihomoException(
-        'Укажите путь к mihomo.exe в разделе «Инструменты».',
+        'Укажите путь к mihomo в разделе «Инструменты».',
       ));
 
   static Future<Subscription> import({
@@ -148,9 +165,7 @@ class Mihomo {
       }
       if (hasFlag('x-hwid-not-supported')) {
         throw MihomoException(
-          sendHwid
-              ? 'Сервер подписки не принял HWID.'
-              : 'Сервер требует HWID. Включите «Передавать HWID» в настройках подписки.',
+          sendHwid ? 'Сервер подписки не принял HWID.' : 'Сервер требует HWID. Включите «Передавать HWID» в настройках подписки.',
         );
       }
       if (response.statusCode != 200) {
@@ -184,9 +199,8 @@ class Mihomo {
     CoreSession? session;
     final work = await Directory.systemTemp.createTemp('vrout-import-');
     try {
-      await File(
-        '${work.path}/subscription.txt',
-      ).writeAsString(_normalizeXhttp(payload));
+      await File('${work.path}/subscription.txt')
+          .writeAsString(_normalizeXhttp(payload));
       session = await CoreSession.open(executable, work, {
         'proxy-providers': {
           'subscription': {'type': 'file', 'path': './subscription.txt'},
@@ -317,6 +331,11 @@ class Mihomo {
   }
 
   Future<void> start(Routing routing) async {
+    if (!Platform.isWindows && (routing.tun || routing.systemProxy)) {
+      throw const MihomoException(
+        'В этой сборке доступен локальный HTTP/SOCKS5-прокси. Отключите TUN и системный прокси в конфигурации.',
+      );
+    }
     if (routing.tun && !await WindowsNetwork.elevated()) throw tunPermission;
     final executable = await _requireCore(routing.corePath);
     if (routing.tun) {
@@ -439,7 +458,7 @@ class Mihomo {
     try {
       return await _measureThroughCore(routing, target, probe);
     } on UnsupportedDelayOptions {
-      final bundled = File('${applicationDirectory.path}/mihomo.exe');
+      final bundled = bundledMihomo;
       final selected = await findCore(routing.corePath);
       if (!await bundled.exists() ||
           selected?.replaceAll('\\', '/').toLowerCase() ==
@@ -631,15 +650,13 @@ class Mihomo {
       );
       final provider = _providerName(index);
       if (!providers.containsKey(provider)) {
-        await File(
-          '${work.path}/$provider.txt',
-        ).writeAsString(_normalizeXhttp(routing.profiles[index].payload));
+        await File('${work.path}/$provider.txt')
+            .writeAsString(_normalizeXhttp(routing.profiles[index].payload));
         providers[provider] = {'type': 'file', 'path': './$provider.txt'};
       }
       final group = 'vrout-out-${groups.length + 1}';
-      final nodePattern = RegExp.escape(
-        target.node,
-      ).replaceAll(String.fromCharCode(96), r'\x60');
+      final nodePattern = RegExp.escape(target.node)
+          .replaceAll(String.fromCharCode(96), r'\x60');
       groups.add({
         'name': group,
         'type': 'select',
@@ -1038,19 +1055,17 @@ class CoreSession {
         'keepalive': '${options.keepAlive}',
       },
     );
-    final sample =
-        jsonDecode(
-              await _request(
-                'GET',
-                path.toString(),
-                timeout: timeout + const Duration(seconds: 2),
-                requireDelayOptions:
-                    options.pingMethod != PingMethod.head ||
-                    !options.keepAlive ||
-                    options.timeout > 32767,
-              ),
-            )
-            as Map<String, dynamic>;
+    final sample = jsonDecode(
+      await _request(
+        'GET',
+        path.toString(),
+        timeout: timeout + const Duration(seconds: 2),
+        requireDelayOptions:
+            options.pingMethod != PingMethod.head ||
+            !options.keepAlive ||
+            options.timeout > 32767,
+      ),
+    ) as Map<String, dynamic>;
     return (sample['delay'] as num).toInt();
   }
 

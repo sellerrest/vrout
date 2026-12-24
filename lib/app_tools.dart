@@ -68,36 +68,41 @@ class _SystemToolsState extends State<SystemTools> {
     return SettingsGroup(
       heading: uiText(context, 'Запуск и работа', 'Startup and background'),
       children: [
-        _switch(
-          'Сворачивать в трей при выходе',
-          'Close to tray',
-          preferences.closeToTray,
-          (value) => widget.onChange(preferences.copyWith(closeToTray: value)),
-        ),
-        _switch(
-          'Запускать с системой',
-          'Start with Windows',
-          autostart ?? false,
-          autostart == null || updating ? null : setAutostart,
-        ),
-        _switch(
-          'Запускать в трее',
-          'Start in the tray',
-          preferences.startInTray,
-          (value) => widget.onChange(preferences.copyWith(startInTray: value)),
-        ),
+        if (Platform.isWindows) ...[
+          _switch(
+            'Сворачивать в трей при выходе',
+            'Close to tray',
+            preferences.closeToTray,
+            (value) =>
+                widget.onChange(preferences.copyWith(closeToTray: value)),
+          ),
+          _switch(
+            'Запускать с системой',
+            'Start with Windows',
+            autostart ?? false,
+            autostart == null || updating ? null : setAutostart,
+          ),
+          _switch(
+            'Запускать в трее',
+            'Start in the tray',
+            preferences.startInTray,
+            (value) =>
+                widget.onChange(preferences.copyWith(startInTray: value)),
+          ),
+        ],
         _switch(
           'Активировать прокси при запуске',
           'Connect on launch',
           preferences.autoConnect,
           (value) => widget.onChange(preferences.copyWith(autoConnect: value)),
         ),
-        _switch(
-          'Запускать от имени администратора',
-          'Run as administrator',
-          preferences.runAsAdmin,
-          (value) => widget.onChange(preferences.copyWith(runAsAdmin: value)),
-        ),
+        if (Platform.isWindows)
+          _switch(
+            'Запускать от имени администратора',
+            'Run as administrator',
+            preferences.runAsAdmin,
+            (value) => widget.onChange(preferences.copyWith(runAsAdmin: value)),
+          ),
       ],
     );
   }

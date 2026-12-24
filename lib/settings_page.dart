@@ -144,7 +144,7 @@ class SettingsPage extends StatelessWidget {
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           Text(
-            uiText(context, 'VPN-клиент для Windows', 'VPN client for Windows'),
+            uiText(context, 'Клиент маршрутизации', 'Routing client'),
             textAlign: TextAlign.center,
             style: caption,
           ),
