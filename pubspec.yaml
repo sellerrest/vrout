@@ -1,15 +1,18 @@
-﻿name: vrout
+name: vrout
 description: VPN client with visual routing.
 publish_to: 'none'
-version: 0.11.12+35
+version: 0.11.28+51
 
 environment:
-  sdk: ^3.11.4
+  sdk: ^3.14.4
+  flutter: '>=3.50.4'
 
 dependencies:
   crypto: ^3.0.7
   flutter:
     sdk: flutter
+  material_ui: 1.14.0
+  prism_ui: 0.2.0
 
 dev_dependencies:
   flutter_test:

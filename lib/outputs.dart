@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'github_updates.dart';
 
 import 'graph.dart';
 import 'local_rules.dart';
 import 'routing.dart';
 import 'theme.dart';
+import 'vrout_dialog.dart';
 
 class OutputPicker extends StatefulWidget {
   const OutputPicker({
@@ -33,6 +34,7 @@ class _OutputPickerState extends State<OutputPicker> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final routing = widget.routing;
     final placed = routing.graphTargets.map((target) => target.key).toSet();
     final all = [
@@ -53,6 +55,7 @@ class _OutputPickerState extends State<OutputPicker> {
         .toList();
 
     return PickerDialog(
+      icon: Icons.dns_outlined,
       title: 'Добавить выход',
       searchHint: 'Сервер или подписка',
       onSearch: (value) => setState(() => query = value),
@@ -86,8 +89,8 @@ class _OutputPickerState extends State<OutputPicker> {
               : checked
               ? '${entry.profile.displayName} · ${delay == null ? 'Нет ответа' : '$delay мс'}'
               : '${entry.profile.displayName} · ${entry.node.type}',
-          color: Palette.accent,
-          tint: Palette.accentWash,
+          color: colors.primary,
+          tint: colors.primaryContainer,
           onTap: () => Navigator.pop(context, target),
           action: IconButton(
             tooltip: 'Измерить задержку ${label.title}',
@@ -183,6 +186,7 @@ class _RulePickerState extends State<RulePicker> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     bool matches(Iterable<String> fields) =>
         fields.any((field) => field.toLowerCase().contains(query));
     final customResults = ready
@@ -218,6 +222,7 @@ class _RulePickerState extends State<RulePicker> {
               )
               .toList();
     return PickerDialog(
+      icon: Icons.rule_rounded,
       title: 'Добавить правило',
       searchHint: 'Поиск по правилам',
       onSearch: (text) => setState(() {
@@ -295,8 +300,8 @@ class _RulePickerState extends State<RulePicker> {
               image: rule.icon,
               title: rule.name,
               subtitle: rule.subtitle,
-              color: Palette.accent,
-              tint: Palette.accentWash,
+              color: colors.primary,
+              tint: colors.primaryContainer,
               onTap: () => Navigator.pop(context, rule),
             );
           }
@@ -307,8 +312,8 @@ class _RulePickerState extends State<RulePicker> {
             image: rule.icon,
             title: rule.name,
             subtitle: 'Условий · ${rule.entries.length}',
-            color: Palette.accent,
-            tint: Palette.accentWash,
+            color: colors.primary,
+            tint: colors.primaryContainer,
             onTap: () => Navigator.pop(context, rule),
           );
         }
@@ -323,8 +328,8 @@ class _RulePickerState extends State<RulePicker> {
             if (preset.processes.isNotEmpty)
               'Процессы · ${preset.processes.length}',
           ].join('   '),
-          color: Palette.accent,
-          tint: Palette.accentWash,
+          color: colors.primary,
+          tint: colors.primaryContainer,
           onTap: () => Navigator.pop(context, preset),
         );
       },
@@ -335,6 +340,7 @@ class _RulePickerState extends State<RulePicker> {
 class PickerDialog extends StatelessWidget {
   const PickerDialog({
     super.key,
+    required this.icon,
     required this.title,
     required this.searchHint,
     required this.onSearch,
@@ -347,6 +353,7 @@ class PickerDialog extends StatelessWidget {
   });
 
   final String title, searchHint, noResults;
+  final IconData icon;
   final String? emptyMessage;
   final int count;
   final ValueChanged<String> onSearch;
@@ -355,9 +362,11 @@ class PickerDialog extends StatelessWidget {
   final Widget? tabs;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => VroutDialog(
+    icon: icon,
+    width: 560,
     title: Text(title),
-    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+    scrollBody: false,
     content: SizedBox(
       width: 470,
       height: emptyMessage == null
@@ -365,28 +374,39 @@ class PickerDialog extends StatelessWidget {
           : null,
       child: emptyMessage != null
           ? Text(emptyMessage!, style: caption)
-          : Column(
-              children: [
-                TextField(
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    hintText: searchHint,
-                  ),
-                  onChanged: (text) => onSearch(text.trim().toLowerCase()),
-                ),
-                const SizedBox(height: 12),
-                if (tabs != null) ...[tabs!, const SizedBox(height: 12)],
-                Flexible(
-                  child: count == 0
-                      ? SingleChildScrollView(
-                          child: Text(noResults, style: caption),
-                        )
-                      : ListView.separated(
-                          itemCount: count,
-                          separatorBuilder: (_, _) => const SizedBox(height: 6),
-                          itemBuilder: itemBuilder,
+          : CustomScrollView(
+              primary: false,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          hintText: searchHint,
                         ),
+                        onChanged: (text) =>
+                            onSearch(text.trim().toLowerCase()),
+                      ),
+                      const SizedBox(height: 12),
+                      if (tabs != null) ...[tabs!, const SizedBox(height: 12)],
+                    ],
+                  ),
                 ),
+                if (count == 0)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text(noResults, style: caption),
+                    ),
+                  )
+                else
+                  SliverList.separated(
+                    itemCount: count,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: itemBuilder,
+                  ),
               ],
             ),
     ),

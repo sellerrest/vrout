@@ -1,66 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'glass_select.dart';
 import 'routing.dart';
 import 'theme.dart';
-
-class RuleDialog extends StatelessWidget {
-  const RuleDialog({
-    super.key,
-    required this.title,
-    required this.icon,
-    required this.content,
-    this.description,
-    this.actions = const [],
-  });
-  final String title;
-  final IconData icon;
-  final String? description;
-  final Widget content;
-  final List<Widget> actions;
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-    constraints: const BoxConstraints(maxWidth: 560),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: const BorderSide(color: Palette.border),
-    ),
-    backgroundColor: Palette.surface,
-    surfaceTintColor: Colors.transparent,
-    titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 0),
-    contentPadding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
-    actionsPadding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
-    title: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        IconTile(icon, Palette.accent, Palette.accentWash, size: 42),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              if (description != null) ...[
-                const SizedBox(height: 4),
-                Text(description!, style: caption),
-              ],
-            ],
-          ),
-        ),
-      ],
-    ),
-    content: SizedBox(width: 516, child: content),
-    actions: actions,
-  );
-}
+import 'vrout_dialog.dart';
 
 class RuleEditor extends StatefulWidget {
   const RuleEditor({
@@ -136,149 +79,151 @@ class _RuleEditorState extends State<RuleEditor> {
           type != RuleKind.wildcard,
     );
     final allowLegacy = widget.initial.kind != RuleKind.preset;
-    return Form(
-      key: form,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (editing) ...[
-            Row(
-              children: [
-                const IconTile(
-                  Icons.tune_rounded,
-                  Palette.accent,
-                  Palette.accentWash,
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Параметры правила',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Выше по приоритету',
-                  icon: const Icon(Icons.keyboard_arrow_up, size: 19),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: index > 0 ? () => widget.onMove?.call(-1) : null,
-                ),
-                IconButton(
-                  tooltip: 'Ниже по приоритету',
-                  icon: const Icon(Icons.keyboard_arrow_down, size: 19),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: index < widget.routing.rules.length - 1
-                      ? () => widget.onMove?.call(1)
-                      : null,
-                ),
-              ],
-            ),
-            const SizedBox(height: 15),
-          ],
-          const Text('Правило для блока', style: fieldLabel),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            initialValue: selected,
-            isExpanded: true,
-            dropdownColor: Palette.raised,
-            items: [
-              if (kind == RuleKind.preset &&
-                  widget.routing.rulePreset(selected.substring(7)) == null)
-                DropdownMenuItem(
-                  value: selected,
-                  enabled: false,
-                  child: const Text('Выберите правило'),
-                ),
-              for (final preset in widget.routing.rulePresets)
-                DropdownMenuItem(
-                  value: 'preset:${preset.id}',
-                  child: Text(
-                    preset.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              if (allowLegacy)
-                for (final type in legacyTypes)
-                  DropdownMenuItem(
-                    value: 'legacy:${type.name}',
+    return VroutDialog(
+      title: Text(editing ? 'Редактировать правило' : 'Новое правило'),
+      icon: Icons.alt_route_rounded,
+      content: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (editing) ...[
+              Row(
+                children: [
+                  const IconTile.accent(Icons.tune_rounded),
+                  const SizedBox(width: 10),
+                  const Expanded(
                     child: Text(
-                      type.label,
+                      'Параметры правила',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Выше по приоритету',
+                    icon: const Icon(Icons.keyboard_arrow_up, size: 19),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: index > 0 ? () => widget.onMove?.call(-1) : null,
+                  ),
+                  IconButton(
+                    tooltip: 'Ниже по приоритету',
+                    icon: const Icon(Icons.keyboard_arrow_down, size: 19),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: index < widget.routing.rules.length - 1
+                        ? () => widget.onMove?.call(1)
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 15),
+            ],
+            const Text('Правило для блока', style: fieldLabel),
+            const SizedBox(height: 6),
+            GlassSelect<String>(
+              initialValue: selected,
+              items: [
+                if (kind == RuleKind.preset &&
+                    widget.routing.rulePreset(selected.substring(7)) == null)
+                  DropdownMenuItem(
+                    value: selected,
+                    enabled: false,
+                    child: const Text('Выберите правило'),
+                  ),
+                for (final preset in widget.routing.rulePresets)
+                  DropdownMenuItem(
+                    value: 'preset:${preset.id}',
+                    child: Text(
+                      preset.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-            ],
-            validator: (_) =>
-                kind == RuleKind.preset &&
-                    widget.routing.rulePreset(selected.substring(7)) == null
-                ? 'Выберите сохранённое правило.'
-                : null,
-            onChanged: (item) => setState(() {
-              selected = item!;
-              kind = selected.startsWith('preset:')
-                  ? RuleKind.preset
-                  : RuleKind.values.byName(selected.substring(7));
-            }),
-          ),
-          if (legacy) ...[
-            const SizedBox(height: 11),
-            const Text('Название', style: fieldLabel),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: title,
-              decoration: const InputDecoration(hintText: 'Например, GitHub'),
-              validator: (text) =>
-                  (text ?? '').trim().isEmpty ? 'Введите название.' : null,
-            ),
-            const SizedBox(height: 11),
-            const Text('Значение', style: fieldLabel),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: value,
-              decoration: InputDecoration(hintText: kind.hint),
-              validator: (text) => kind.validate(text ?? ''),
-            ),
-          ] else if (widget.routing.rulePresets.isEmpty)
-            TextButton(
-              onPressed: widget.onOpenPresets,
-              child: const Text('Создать правило во вкладке «Свои правила»'),
-            ),
-          const SizedBox(height: 11),
-          if (editing && available) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('Правило включено', style: fieldLabel),
-                ),
-                Switch(
-                  value: enabled,
-                  onChanged: (value) => setState(() => enabled = value),
-                ),
+                if (allowLegacy)
+                  for (final type in legacyTypes)
+                    DropdownMenuItem(
+                      value: 'legacy:${type.name}',
+                      child: Text(
+                        type.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
               ],
+              validator: (_) =>
+                  kind == RuleKind.preset &&
+                      widget.routing.rulePreset(selected.substring(7)) == null
+                  ? 'Выберите сохранённое правило.'
+                  : null,
+              onChanged: (item) => setState(() {
+                selected = item!;
+                kind = selected.startsWith('preset:')
+                    ? RuleKind.preset
+                    : RuleKind.values.byName(selected.substring(7));
+              }),
             ),
+            if (legacy) ...[
+              const SizedBox(height: 11),
+              const Text('Название', style: fieldLabel),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: title,
+                decoration: const InputDecoration(hintText: 'Например, GitHub'),
+                validator: (text) =>
+                    (text ?? '').trim().isEmpty ? 'Введите название.' : null,
+              ),
+              const SizedBox(height: 11),
+              const Text('Значение', style: fieldLabel),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: value,
+                decoration: InputDecoration(hintText: kind.hint),
+                validator: (text) => kind.validate(text ?? ''),
+              ),
+            ] else if (widget.routing.rulePresets.isEmpty)
+              TextButton(
+                onPressed: widget.onOpenPresets,
+                child: const Text('Создать правило во вкладке «Свои правила»'),
+              ),
+            const SizedBox(height: 11),
+            if (editing && available) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Правило включено', style: fieldLabel),
+                  ),
+                  Switch(
+                    value: enabled,
+                    onChanged: (value) => setState(() => enabled = value),
+                  ),
+                ],
+              ),
+            ],
           ],
-          const SizedBox(height: 16),
-          if (editing)
-            OutlinedButton(
-              onPressed: save,
-              child: const Text('Сохранить правило'),
-            )
-          else
-            FilledButton(
-              onPressed: save,
-              child: const Text('Добавить правило'),
-            ),
-          if (widget.onRemove != null)
-            TextButton.icon(
-              onPressed: widget.onRemove,
-              style: TextButton.styleFrom(foregroundColor: Palette.red),
-              icon: const Icon(Icons.delete_outline_rounded, size: 17),
-              label: const Text('Удалить правило'),
-            ),
-        ],
+        ),
       ),
+      actions: [
+        if (widget.onRemove != null)
+          TextButton.icon(
+            onPressed: widget.onRemove,
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            icon: const Icon(Icons.delete_outline_rounded, size: 17),
+            label: const Text('Удалить правило'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: save,
+          child: Text(editing ? 'Сохранить правило' : 'Добавить правило'),
+        ),
+      ],
     );
   }
 }
@@ -329,24 +274,41 @@ class _RulePresetEditorState extends State<RulePresetEditor> {
     super.dispose();
   }
 
-  Widget conditions(
+  Widget field(
     String label,
     String help,
-    TextEditingController controller,
-    RuleCondition? Function(String) parse,
-  ) => Padding(
-    padding: const EdgeInsets.only(top: 16),
+    TextEditingController controller, {
+    RuleCondition? Function(String)? parse,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 11, 14, 9),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(label, style: fieldLabel),
-        const SizedBox(height: 7),
         TextFormField(
           controller: controller,
-          minLines: 2,
-          maxLines: 4,
-          decoration: InputDecoration(hintText: help, errorMaxLines: 2),
+          autofocus: parse == null,
+          minLines: parse == null ? 1 : 2,
+          maxLines: parse == null ? 1 : 4,
+          decoration: InputDecoration(
+            filled: false,
+            contentPadding: const EdgeInsets.symmetric(vertical: 7),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+            errorBorder: InputBorder.none,
+            focusedErrorBorder: InputBorder.none,
+            hintText: help,
+            errorMaxLines: 2,
+          ),
           validator: (text) {
+            if (parse == null) {
+              return (text ?? '').trim().isEmpty ? 'Введите название.' : null;
+            }
             for (final value in RulePreset.entries(text ?? '')) {
               if (parse(value) == null) return 'Проверьте «$value».';
             }
@@ -358,8 +320,10 @@ class _RulePresetEditorState extends State<RulePresetEditor> {
   );
 
   @override
-  Widget build(BuildContext context) => RuleDialog(
-    title: widget.initial.name.isEmpty ? 'Новое правило' : 'Изменить правило',
+  Widget build(BuildContext context) => VroutDialog(
+    title: Text(
+      widget.initial.name.isEmpty ? 'Новое правило' : 'Изменить правило',
+    ),
     icon: Icons.rule_rounded,
     description:
         'Вводите условия с новой строки или через запятую. Срабатывает любое совпадение.',
@@ -369,32 +333,41 @@ class _RulePresetEditorState extends State<RulePresetEditor> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Название', style: fieldLabel),
-          const SizedBox(height: 7),
-          TextFormField(
-            controller: name,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Discord'),
-            validator: (text) =>
-                (text ?? '').trim().isEmpty ? 'Введите название.' : null,
-          ),
-          conditions(
-            'IP-адрес или сеть',
-            '192.0.2.1, 192.0.2.0/24, 2001:db8::/32',
-            ips,
-            RulePreset.ipCondition,
-          ),
-          conditions(
-            'Домен',
-            'discord.com · *.discord.com · discord',
-            domains,
-            RulePreset.domainCondition,
-          ),
-          conditions(
-            'Имя процесса',
-            'Discord.exe',
-            processes,
-            RulePreset.processCondition,
+          Builder(
+            builder: (context) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  field('Название', 'Discord', name),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  field(
+                    'IP-адрес или сеть',
+                    '192.0.2.1, 2001:db8::/32',
+                    ips,
+                    parse: RulePreset.ipCondition,
+                  ),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  field(
+                    'Домен',
+                    'discord.com, *.discord.com',
+                    domains,
+                    parse: RulePreset.domainCondition,
+                  ),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  field(
+                    'Имя процесса',
+                    'Discord.exe',
+                    processes,
+                    parse: RulePreset.processCondition,
+                  ),
+                ],
+              ),
+            ),
           ),
           if (missing)
             const Padding(
@@ -418,8 +391,9 @@ class _RulePresetEditorState extends State<RulePresetEditor> {
 }
 
 class DnsEditor extends StatefulWidget {
-  const DnsEditor({super.key, required this.initial});
+  const DnsEditor({super.key, required this.initial, this.onAdvanced});
   final DnsSettings initial;
+  final VoidCallback? onAdvanced;
 
   @override
   State<DnsEditor> createState() => _DnsEditorState();
@@ -474,8 +448,8 @@ class _DnsEditorState extends State<DnsEditor> {
   );
 
   @override
-  Widget build(BuildContext context) => RuleDialog(
-    title: 'DNS-запросы',
+  Widget build(BuildContext context) => VroutDialog(
+    title: const Text('DNS-запросы'),
     icon: Icons.dns_outlined,
     description:
         'Основные и резервные серверы используют выход, выбранный на схеме.',
@@ -521,8 +495,7 @@ class _DnsEditorState extends State<DnsEditor> {
           if (!form.currentState!.validate()) return;
           Navigator.pop(
             context,
-            DnsSettings(
-              target: widget.initial.target,
+            widget.initial.copyWith(
               primary: RulePreset.entries(primary.text),
               fallback: RulePreset.entries(fallback.text),
             ),
@@ -530,6 +503,8 @@ class _DnsEditorState extends State<DnsEditor> {
         },
         child: const Text('Сохранить'),
       ),
+      if (widget.onAdvanced case final open?)
+        TextButton(onPressed: open, child: const Text('Все настройки DNS')),
     ],
   );
 }
@@ -552,7 +527,7 @@ class Detail extends StatelessWidget {
     children: [
       Row(
         children: [
-          IconTile(icon, Palette.accent, Palette.accentWash),
+          IconTile.accent(icon),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

@@ -1,13 +1,12 @@
-import 'dart:io';
+import 'package:material_ui/material_ui.dart';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-
+import 'app_preferences.dart';
 import 'byte_format.dart';
 import 'editor.dart';
-import 'github_updates.dart';
+import 'glass_surface.dart';
 import 'routing.dart';
 import 'theme.dart';
+import 'vrout_dialog.dart';
 
 enum Section {
   panel('Панель', Icons.grid_view_rounded),
@@ -19,17 +18,30 @@ enum Section {
   const Section(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  String localized(BuildContext context) =>
+      uiText(context, label, switch (this) {
+        Section.panel => 'Dashboard',
+        Section.rules => 'Custom rules',
+        Section.stats => 'Statistics',
+        Section.profiles => 'Profiles',
+        Section.tools => 'Tools',
+      });
 }
 
 Widget surface(Widget child, {EdgeInsets padding = const EdgeInsets.all(19)}) =>
-    Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: Palette.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Palette.border),
+    Builder(
+      builder: (context) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+        child: child,
       ),
-      child: child,
     );
 
 Widget headline(String title, String subtitle, [Widget? action]) =>
@@ -76,252 +88,161 @@ class Sidebar extends StatelessWidget {
     required this.onNavigate,
     required this.onCollapse,
     required this.connection,
-    required this.running,
-    required this.versions,
-    required this.newVersions,
-    required this.onUpdate,
   });
-  final bool compact, running;
+  final bool compact;
   final Section section;
   final ValueChanged<Section> onNavigate;
   final VoidCallback? onCollapse;
   final Widget connection;
-  final Map<UpdateComponent, String> versions, newVersions;
-  final ValueChanged<UpdateComponent> onUpdate;
 
   @override
   Widget build(BuildContext context) => Container(
     width: compact ? 62 : 213,
-    decoration: const BoxDecoration(
-      color: Palette.sidebar,
-      border: BorderDirectional(end: BorderSide(color: Palette.border)),
+    decoration: BoxDecoration(
+      border: BorderDirectional(
+        end: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
     ),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 10),
-                    Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        10,
-                        0,
-                        10,
-                        9,
-                      ),
-                      child: connection,
-                    ),
-                    for (final item in Section.values)
+    child: GlassSurface(
+      sidebar: true,
+      radius: 0,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 10),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
-                        child: Tooltip(
-                          message: item.label,
-                          child: Material(
-                            color: section == item
-                                ? Palette.accentWash
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(11),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () => onNavigate(item),
-                              child: SizedBox(
-                                height: 43,
-                                child: Stack(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  children: [
-                                    if (section == item)
-                                      PositionedDirectional(
-                                        start: 0,
-                                        child: Container(
-                                          width: 3,
-                                          height: 18,
-                                          decoration: BoxDecoration(
-                                            color: Palette.accent,
-                                            borderRadius: BorderRadius.circular(
-                                              3,
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          10,
+                          0,
+                          10,
+                          9,
+                        ),
+                        child: connection,
+                      ),
+                      for (final item in Section.values)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
+                          child: Tooltip(
+                            message: item.localized(context),
+                            child: Material(
+                              color: section == item
+                                  ? Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(11),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => onNavigate(item),
+                                child: SizedBox(
+                                  height: 43,
+                                  child: Stack(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    children: [
+                                      if (section == item)
+                                        PositionedDirectional(
+                                          start: 0,
+                                          child: Container(
+                                            width: 3,
+                                            height: 18,
+                                            decoration: BoxDecoration(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary,
+                                              borderRadius:
+                                                  BorderRadius.circular(3),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    Row(
-                                      mainAxisAlignment: compact
-                                          ? MainAxisAlignment.center
-                                          : MainAxisAlignment.start,
-                                      children: [
-                                        if (!compact) const SizedBox(width: 12),
-                                        Icon(
-                                          item.icon,
-                                          color: section == item
-                                              ? Palette.accent
-                                              : Palette.muted,
-                                          size: 21,
-                                        ),
-                                        if (!compact) ...[
-                                          const SizedBox(width: 11),
-                                          Flexible(
-                                            child: Text(
-                                              item.label,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                color: section == item
-                                                    ? Palette.text
-                                                    : Palette.muted,
-                                                fontWeight: section == item
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
+                                      Row(
+                                        mainAxisAlignment: compact
+                                            ? MainAxisAlignment.center
+                                            : MainAxisAlignment.start,
+                                        children: [
+                                          if (!compact)
+                                            const SizedBox(width: 12),
+                                          Icon(
+                                            item.icon,
+                                            color: section == item
+                                                ? Theme.of(context)
+                                                      .colorScheme
+                                                      .primary
+                                                : Theme.of(context)
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                            size: 21,
+                                          ),
+                                          if (!compact) ...[
+                                            const SizedBox(width: 11),
+                                            Flexible(
+                                              child: Text(
+                                                item.localized(context),
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  color: section == item
+                                                      ? Theme.of(context)
+                                                            .colorScheme
+                                                            .onSurface
+                                                      : Theme.of(context)
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                  fontWeight: section == item
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                          ],
                                         ],
-                                      ],
-                                    ),
-                                  ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    const Spacer(),
-                    for (final component in UpdateComponent.values)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
-                        child: _VersionCard(
-                          component: component,
-                          version: versions[component] ?? '—',
-                          available: newVersions[component],
-                          running: component == UpdateComponent.core && running,
-                          compact: compact,
-                          onTap: () => onUpdate(component),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
+                      const SizedBox(height: 12),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        if (onCollapse != null)
-          PositionedDirectional(
-            end: 0,
-            top: 0,
-            bottom: 0,
-            width: 8,
-            child: Tooltip(
-              message: compact ? 'Развернуть меню' : 'Свернуть меню',
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  key: const ValueKey('sidebar-edge'),
-                  mouseCursor: SystemMouseCursors.resizeLeftRight,
-                  onTap: onCollapse,
-                  hoverColor: Palette.accent.withValues(alpha: .16),
+          if (onCollapse != null)
+            PositionedDirectional(
+              end: 0,
+              top: 0,
+              bottom: 0,
+              width: 8,
+              child: Tooltip(
+                message: compact ? 'Развернуть меню' : 'Свернуть меню',
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const ValueKey('sidebar-edge'),
+                    mouseCursor: SystemMouseCursors.resizeLeftRight,
+                    onTap: onCollapse,
+                    hoverColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: .16),
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     ),
   );
-}
-
-class _VersionCard extends StatelessWidget {
-  const _VersionCard({
-    required this.component,
-    required this.version,
-    required this.available,
-    required this.running,
-    required this.compact,
-    required this.onTap,
-  });
-
-  final UpdateComponent component;
-  final String version;
-  final String? available;
-  final bool running, compact;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = available != null ? Palette.yellow : Palette.muted;
-    final icon = switch (component) {
-      UpdateComponent.app => Icons.alt_route_rounded,
-      UpdateComponent.core => Icons.memory_rounded,
-      UpdateComponent.rules => Icons.library_books_outlined,
-    };
-    return Tooltip(
-      message:
-          '${component.label} · $version${available == null ? '' : ' · Доступна $available'}',
-      child: Material(
-        color: available == null ? Palette.surface : Palette.yellowWash,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(11),
-          side: BorderSide(
-            color: available == null ? Palette.border : Palette.yellow,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 4 : 9,
-              vertical: 6,
-            ),
-            child: Row(
-              mainAxisAlignment: compact
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                IconTile(
-                  icon,
-                  accent,
-                  available == null ? Palette.hover : Palette.yellowWash,
-                  size: 29,
-                ),
-                if (!compact) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          component.label,
-                          style: fieldLabel,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          version,
-                          style: caption.copyWith(color: accent, fontSize: 12),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (available != null)
-                    const Icon(
-                      Icons.system_update_alt_rounded,
-                      color: Palette.yellow,
-                      size: 17,
-                    )
-                  else if (component == UpdateComponent.core)
-                    StatusDot(running ? Palette.green : Palette.muted),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class RulesPage extends StatelessWidget {
@@ -342,12 +263,16 @@ class RulesPage extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       headline(
-        'Свои правила',
-        'Сохраните IP-адреса, домены и процессы и выберите правило на схеме.',
+        uiText(context, 'Свои правила', 'Custom rules'),
+        uiText(
+          context,
+          'Сохраните IP-адреса, домены и процессы и выберите правило на схеме.',
+          'Save IP addresses, domains, and processes, then select the rule on the graph.',
+        ),
         FilledButton.icon(
           onPressed: onAdd,
           icon: const Icon(Icons.add_rounded),
-          label: const Text('Создать правило'),
+          label: Text(uiText(context, 'Создать правило', 'Create rule')),
         ),
       ),
       const SizedBox(height: 22),
@@ -357,32 +282,31 @@ class RulesPage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: surface(
-            ListTile(
-              leading: const IconTile(
-                Icons.rule_rounded,
-                Palette.accent,
-                Palette.accentWash,
-              ),
-              title: Text(
-                preset.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                [
-                  if (preset.ips.isNotEmpty) 'IP · ${preset.ips.length}',
-                  if (preset.domains.isNotEmpty)
-                    'Домены · ${preset.domains.length}',
-                  if (preset.processes.isNotEmpty)
-                    'Процессы · ${preset.processes.length}',
-                ].join('   '),
-                style: caption,
-              ),
-              onTap: () => onEdit(preset),
-              trailing: IconButton(
-                tooltip: 'Удалить ${preset.name}',
-                onPressed: () => onRemove(preset),
-                icon: const Icon(Icons.delete_outline_rounded),
+            Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                leading: const IconTile.accent(Icons.rule_rounded),
+                title: Text(
+                  preset.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  [
+                    if (preset.ips.isNotEmpty) 'IP · ${preset.ips.length}',
+                    if (preset.domains.isNotEmpty)
+                      'Домены · ${preset.domains.length}',
+                    if (preset.processes.isNotEmpty)
+                      'Процессы · ${preset.processes.length}',
+                  ].join('   '),
+                  style: caption,
+                ),
+                onTap: () => onEdit(preset),
+                trailing: IconButton(
+                  tooltip: 'Удалить ${preset.name}',
+                  onPressed: () => onRemove(preset),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
               ),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -412,12 +336,20 @@ class ProfilesPage extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       headline(
-        'Профили',
-        'Добавьте ссылку на VPN-подписку.',
+        uiText(context, 'Профили', 'Profiles'),
+        uiText(
+          context,
+          'Добавьте ссылку на VPN-подписку.',
+          'Add a VPN subscription link.',
+        ),
         FilledButton.icon(
           onPressed: importing ? null : onAdd,
           icon: const Icon(Icons.add_rounded),
-          label: Text(importing ? 'Загрузка…' : 'Добавить подписку'),
+          label: Text(
+            importing
+                ? uiText(context, 'Загрузка…', 'Loading…')
+                : uiText(context, 'Добавить подписку', 'Add subscription'),
+          ),
         ),
       ),
       const SizedBox(height: 22),
@@ -509,6 +441,7 @@ class _SubscriptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final metadata = profile.metadata;
+    final colors = Theme.of(context).colorScheme;
     final used = metadata.usedBytes;
     final total = metadata.totalBytes;
     final progress = used != null && total != null && total > 0
@@ -532,12 +465,7 @@ class _SubscriptionCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const IconTile(
-                Icons.description_outlined,
-                Palette.accent,
-                Palette.accentWash,
-                size: 40,
-              ),
+              const IconTile.accent(Icons.description_outlined, size: 40),
               PopupMenuButton<_SubscriptionAction>(
                 tooltip: 'Действия с подпиской',
                 enabled: !importing,
@@ -589,7 +517,7 @@ class _SubscriptionCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Palette.canvas,
+              color: colors.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -608,8 +536,8 @@ class _SubscriptionCard extends StatelessWidget {
                     value: progress ?? 0,
                     minHeight: 6,
                     borderRadius: BorderRadius.circular(4),
-                    backgroundColor: Palette.hover,
-                    color: progress == 1 ? Palette.yellow : Palette.accent,
+                    backgroundColor: colors.primaryContainer,
+                    color: progress == 1 ? Palette.yellow : colors.primary,
                     semanticsLabel: 'Использовано трафика',
                   ),
                 ),
@@ -668,71 +596,75 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => VroutDialog(
+    icon: Icons.description_outlined,
     title: Text(
       widget.profile == null ? 'Новая подписка' : 'Настройки подписки',
     ),
-    content: SizedBox(
-      width: 410,
-      child: SingleChildScrollView(
-        child: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: name,
-                decoration: InputDecoration(
-                  labelText: 'Своё название (необязательно)',
-                  hintText:
-                      widget.profile?.metadata.title ??
-                      'Название от провайдера',
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: url,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Ссылка подписки',
-                  hintText: 'https://…',
-                ),
-                validator: (value) {
-                  final uri = Uri.tryParse(value!.trim());
-                  return uri != null &&
-                          ['http', 'https'].contains(uri.scheme) &&
-                          uri.host.isNotEmpty
-                      ? null
-                      : 'Введите ссылку HTTP или HTTPS.';
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: userAgent,
-                decoration: const InputDecoration(
-                  labelText: 'User-Agent',
-                  hintText: defaultSubscriptionUserAgent,
-                ),
-                validator: (value) {
-                  final ua = value ?? '';
-                  return ua.length > 256 || RegExp(r'[^\x20-\x7e]').hasMatch(ua)
-                      ? 'Введите до 256 печатных ASCII-символов.'
-                      : null;
-                },
-              ),
-              const SizedBox(height: 10),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Передавать HWID'),
-                subtitle: const Text(
-                  'Отправляет идентификатор, имя устройства и сведения об ОС серверу подписки.',
-                ),
-                value: sendHwid,
-                onChanged: (value) => setState(() => sendHwid = value ?? false),
-              ),
-            ],
+    content: Form(
+      key: form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextFormField(
+            controller: url,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Ссылка подписки',
+              prefixIcon: Icon(Icons.link_rounded),
+              hintText: 'https://…',
+            ),
+            validator: (value) {
+              final uri = Uri.tryParse(value!.trim());
+              return uri != null &&
+                      ['http', 'https'].contains(uri.scheme) &&
+                      uri.host.isNotEmpty
+                  ? null
+                  : 'Введите ссылку HTTP или HTTPS.';
+            },
           ),
-        ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: name,
+            decoration: InputDecoration(
+              labelText: 'Своё название (необязательно)',
+              hintText:
+                  widget.profile?.metadata.title ?? 'Название от провайдера',
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            uiText(context, 'Параметры запроса', 'Request settings'),
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: userAgent,
+            decoration: const InputDecoration(
+              labelText: 'User-Agent',
+              hintText: defaultSubscriptionUserAgent,
+            ),
+            validator: (value) {
+              final ua = value ?? '';
+              return ua.length > 256 || RegExp(r'[^\x20-\x7e]').hasMatch(ua)
+                  ? 'Введите до 256 печатных ASCII-символов.'
+                  : null;
+            },
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Передавать HWID'),
+            subtitle: const Text(
+              'Сервер подписки получит идентификатор, имя устройства и сведения об ОС.',
+            ),
+            value: sendHwid,
+            onChanged: (value) => setState(() => sendHwid = value),
+          ),
+        ],
       ),
     ),
     actions: [
@@ -755,138 +687,6 @@ class _SubscriptionDialogState extends State<SubscriptionDialog> {
         },
         child: Text(
           widget.profile == null ? 'Импортировать' : 'Сохранить и обновить',
-        ),
-      ),
-    ],
-  );
-}
-
-class CoreTools extends StatefulWidget {
-  const CoreTools({super.key, required this.routing, required this.onSave});
-  final Routing routing;
-  final ValueChanged<Routing> onSave;
-
-  @override
-  State<CoreTools> createState() => _CoreToolsState();
-}
-
-class _CoreToolsState extends State<CoreTools> {
-  final form = GlobalKey<FormState>();
-  late final path = TextEditingController(text: widget.routing.corePath);
-  late final port = TextEditingController(text: '${widget.routing.port}');
-  late final interfaces = NetworkInterface.list(type: InternetAddressType.any);
-  late String networkInterface = widget.routing.networkInterface;
-
-  @override
-  void dispose() {
-    path.dispose();
-    port.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      headline('Инструменты', 'Настройте ядро mihomo и способ подключения.'),
-      const SizedBox(height: 22),
-      ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: surface(
-          Form(
-            key: form,
-            child: Detail(
-              icon: Icons.memory_rounded,
-              title: 'Настройки mihomo',
-              children: [
-                const Text('Путь к mihomo.exe', style: fieldLabel),
-                const SizedBox(height: 7),
-                TextFormField(
-                  controller: path,
-                  decoration: const InputDecoration(
-                    hintText: r'C:\VPN\mihomo.exe',
-                  ),
-                ),
-                const SizedBox(height: 7),
-                const Text(
-                  'Пустое поле включает поиск рядом с vrout, в рабочей папке и в PATH.',
-                  style: caption,
-                ),
-                const SizedBox(height: 18),
-                const Text('Сетевой интерфейс ядра', style: fieldLabel),
-                const SizedBox(height: 7),
-                FutureBuilder<List<NetworkInterface>>(
-                  future: interfaces,
-                  builder: (context, snapshot) {
-                    final names = {
-                      '',
-                      if (networkInterface.isNotEmpty) networkInterface,
-                      for (final item in snapshot.data ?? <NetworkInterface>[])
-                        item.name,
-                    };
-                    return DropdownButtonFormField<String>(
-                      initialValue: networkInterface,
-                      isExpanded: true,
-                      items: [
-                        for (final name in names)
-                          DropdownMenuItem(
-                            value: name,
-                            child: Text(
-                              name.isEmpty ? 'По маршрутам Windows' : name,
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => networkInterface = value);
-                        }
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(height: 7),
-                const Text(
-                  'Выбор адаптера задаёт выход для соединений mihomo, включая замеры задержки.',
-                  style: caption,
-                ),
-                const SizedBox(height: 18),
-                const Text('Локальный порт HTTP / SOCKS5', style: fieldLabel),
-                const SizedBox(height: 7),
-                TextFormField(
-                  controller: port,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  validator: (value) {
-                    final number = int.tryParse(value ?? '');
-                    if (number == null || number < 1 || number > 65535) {
-                      return 'Укажите порт от 1 до 65535.';
-                    }
-                    return widget.routing.inbounds.any(
-                          (item) => item.port == number,
-                        )
-                        ? 'Этот порт уже назначен входу в схеме.'
-                        : null;
-                  },
-                ),
-                const SizedBox(height: 14),
-                const SizedBox(height: 15),
-                FilledButton(
-                  onPressed: () {
-                    if (form.currentState!.validate()) {
-                      widget.onSave(
-                        widget.routing.copyWith(
-                          corePath: path.text.trim(),
-                          networkInterface: networkInterface,
-                          port: int.parse(port.text),
-                        ),
-                      );
-                    }
-                  },
-                  child: const Text('Сохранить настройки'),
-                ),
-              ],
-            ),
-          ),
         ),
       ),
     ],

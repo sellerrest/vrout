@@ -85,7 +85,7 @@ void main() {
       var probeCount = 0;
       destination.listen((request) async {
         if (request.uri.path == '/latency') {
-          expect(request.method, 'HEAD');
+          expect(request.method, 'GET');
           probeCount++;
           if (probeCount.isOdd) {
             await Future<void>.delayed(const Duration(milliseconds: 600));

@@ -1,15 +1,13 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'app_preferences.dart';
 import 'byte_format.dart';
 import 'pages.dart';
 import 'telemetry.dart';
 import 'theme.dart';
 
-const _uploadColor = Color(0xFF86BFFF);
-const _downloadColor = Color(0xFF3E91FF);
-const _coreColor = Color(0xFF51739C);
 const _figure = TextStyle(
   fontSize: 35,
   height: 1.08,
@@ -43,10 +41,19 @@ class _StatsPageState extends State<StatsPage> {
     listenable: widget.stats,
     builder: (context, _) {
       final stats = widget.stats;
+      final colors = Theme.of(context).colorScheme;
+      final upload = Color.lerp(colors.primary, colors.onSurface, .34)!;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          headline('Статистика', 'Трафик, память и соединения mihomo.'),
+          headline(
+            uiText(context, 'Статистика', 'Statistics'),
+            uiText(
+              context,
+              'Трафик, память и соединения mihomo.',
+              'mihomo traffic, memory, and connections.',
+            ),
+          ),
           const SizedBox(height: 22),
           LayoutBuilder(
             builder: (context, box) {
@@ -66,7 +73,7 @@ class _StatsPageState extends State<StatsPage> {
                     child: TrafficCard(
                       title: 'Отдача',
                       icon: Icons.arrow_upward_rounded,
-                      color: _uploadColor,
+                      color: upload,
                       history: stats.up,
                     ),
                   ),
@@ -75,7 +82,7 @@ class _StatsPageState extends State<StatsPage> {
                     child: TrafficCard(
                       title: 'Загрузка',
                       icon: Icons.arrow_downward_rounded,
-                      color: _downloadColor,
+                      color: colors.primary,
                       history: stats.down,
                     ),
                   ),
@@ -145,7 +152,9 @@ class TrafficCard extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 3),
               child: Text(
                 '${amount.unit}/с',
-                style: fieldLabel.copyWith(color: Palette.muted),
+                style: fieldLabel.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ],
@@ -166,13 +175,19 @@ class MemoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = app + (core ?? 0);
+    final colors = Theme.of(context).colorScheme;
+    final coreColor = Color.lerp(colors.surfaceContainer, colors.primary, .52)!;
     final amount = byteQuantity(total);
     final percent = total == 0 ? 0.0 : app / total;
     return MetricCard(
       children: [
-        const Row(
+        Row(
           children: [
-            Icon(Icons.memory_outlined, size: 17, color: Palette.muted),
+            Icon(
+              Icons.memory_outlined,
+              size: 17,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             SizedBox(width: 8),
             Expanded(child: Text('Память', style: fieldLabel)),
           ],
@@ -187,7 +202,9 @@ class MemoryCard extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 3),
               child: Text(
                 amount.unit,
-                style: fieldLabel.copyWith(color: Palette.muted),
+                style: fieldLabel.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ],
@@ -203,9 +220,9 @@ class MemoryCard extends StatelessWidget {
                 children: [
                   SizedBox(
                     width: box.maxWidth * percent,
-                    child: const ColoredBox(color: _downloadColor),
+                    child: ColoredBox(color: colors.primary),
                   ),
-                  const Expanded(child: ColoredBox(color: _coreColor)),
+                  Expanded(child: ColoredBox(color: coreColor)),
                 ],
               ),
             ),
@@ -216,8 +233,8 @@ class MemoryCard extends StatelessWidget {
           spacing: 16,
           runSpacing: 5,
           children: [
-            MemoryLabel(label: 'Приложение', color: _downloadColor, bytes: app),
-            MemoryLabel(label: 'Ядро', color: _coreColor, bytes: core),
+            MemoryLabel(label: 'Приложение', color: colors.primary, bytes: app),
+            MemoryLabel(label: 'Ядро', color: coreColor, bytes: core),
           ],
         ),
       ],
@@ -258,9 +275,9 @@ class MetricCard extends StatelessWidget {
     borderRadius: BorderRadius.circular(20),
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: Palette.surface,
+        color: Theme.of(context).colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Palette.border),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: Stack(
         children: [
@@ -388,12 +405,16 @@ class _RequestTableState extends State<RequestTable> {
                   selected: tab == item,
                   showCheckmark: false,
                   onSelected: (_) => onTab(item),
-                  selectedColor: Palette.accent,
-                  backgroundColor: Palette.raised,
+                  selectedColor: Theme.of(context).colorScheme.primary,
+                  backgroundColor: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHigh,
                   side: BorderSide.none,
                   shape: const StadiumBorder(),
                   labelStyle: fieldLabel.copyWith(
-                    color: tab == item ? Palette.onAccent : Palette.text,
+                    color: tab == item
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
             ],
@@ -487,9 +508,9 @@ class _RequestTableState extends State<RequestTable> {
     const widths = [4, 6, 4, 2, 2];
     return Material(
       color: header
-          ? Palette.hover
+          ? Theme.of(context).colorScheme.surfaceContainerHighest
           : alternate
-          ? Palette.raised
+          ? Theme.of(context).colorScheme.surfaceContainerHigh
           : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
@@ -509,7 +530,11 @@ class _RequestTableState extends State<RequestTable> {
                       overflow: TextOverflow.ellipsis,
                       textAlign: index >= 3 ? TextAlign.end : TextAlign.start,
                       style: header
-                          ? fieldLabel.copyWith(color: Palette.muted)
+                          ? fieldLabel.copyWith(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            )
                           : index >= 3
                           ? mono
                           : const TextStyle(fontSize: 13),

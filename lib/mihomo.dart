@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'core_options.dart';
 import 'routing.dart';
 import 'local_rules.dart';
 import 'subscription_device.dart';
@@ -26,6 +27,11 @@ class MihomoException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class UnsupportedDelayOptions extends MihomoException {
+  const UnsupportedDelayOptions()
+    : super('Для этой проверки требуется ядро vrout с поддержкой типов пинга.');
 }
 
 class CoreLog {
@@ -425,6 +431,35 @@ class Mihomo {
     RouteTarget target, {
     Uri? url,
   }) async {
+    final options = routing.options;
+    final probe = url ?? CoreOptions.parseTestUrl(options.testUrl)!;
+    if (options.pingMethod == PingMethod.icmp) {
+      return _measureIcmp(probe.host, options.timeout);
+    }
+    try {
+      return await _measureThroughCore(routing, target, probe);
+    } on UnsupportedDelayOptions {
+      final bundled = File('${applicationDirectory.path}/mihomo.exe');
+      final selected = await findCore(routing.corePath);
+      if (!await bundled.exists() ||
+          selected?.replaceAll('\\', '/').toLowerCase() ==
+              bundled.path.replaceAll('\\', '/').toLowerCase()) {
+        rethrow;
+      }
+      return _measureThroughCore(
+        routing.copyWith(corePath: bundled.path),
+        target,
+        probe,
+      );
+    }
+  }
+
+  Future<int> _measureThroughCore(
+    Routing routing,
+    RouteTarget target,
+    Uri probe,
+  ) async {
+    final options = routing.options;
     final index = routing.profiles.indexWhere((p) => p.id == target.profile);
     final active = activeRouting;
     final runningSession = _session;
@@ -432,7 +467,9 @@ class Mihomo {
         active != null &&
         active.corePath == routing.corePath &&
         active.networkInterface == routing.networkInterface) {
-      if (!target.isVpn) return runningSession.measureDelay(target, url: url);
+      if (!target.isVpn) {
+        return runningSession.measureDelay(target, options, probe);
+      }
       final activeIndex = active.profiles.indexWhere(
         (p) => p.id == target.profile,
       );
@@ -443,8 +480,9 @@ class Mihomo {
           runningSession.providers.contains(_providerName(activeIndex))) {
         return runningSession.measureDelay(
           target,
+          options,
+          probe,
           providerIndex: activeIndex,
-          url: url,
         );
       }
     }
@@ -459,12 +497,54 @@ class Mihomo {
       config
         ..remove('mixed-port')
         ..remove('listeners');
+      (config['dns'] as Map).remove('listen');
       session = await CoreSession.open(executable, work, config);
-      return await session.measureDelay(target, providerIndex: index, url: url);
+      return await session.measureDelay(
+        target,
+        options,
+        probe,
+        providerIndex: index,
+      );
     } finally {
       await session?.close();
       await work.delete(recursive: true);
     }
+  }
+
+  static Future<int> _measureIcmp(String host, int timeout) async {
+    if (!Platform.isWindows) {
+      throw const MihomoException('ICMP доступен в версии для Windows.');
+    }
+    if (host.startsWith('-') || host.startsWith('/')) {
+      throw const MihomoException('Укажите корректный адрес для ICMP.');
+    }
+    final process = await Process.start('ping.exe', [
+      '-n',
+      '1',
+      '-w',
+      '$timeout',
+      host,
+    ]);
+    unawaited(process.stderr.drain<void>());
+    final output = process.stdout.transform(latin1.decoder).join();
+    final int code;
+    try {
+      code = await process.exitCode.timeout(
+        Duration(milliseconds: timeout + 1000),
+      );
+    } on TimeoutException {
+      process.kill();
+      throw const MihomoException('Нет ответа ICMP.');
+    }
+    final time = RegExp(
+      r'[=<] *(\d+) *[^\s,]+(?: +TTL=\d+)? *\r?$',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(await output);
+    if (code != 0 || time == null) {
+      throw const MihomoException('Нет ответа ICMP.');
+    }
+    return max(1, int.parse(time[1]!));
   }
 
   static Future<Map<String, dynamic>> writeConfig(
@@ -511,8 +591,14 @@ class Mihomo {
     final groups = <Map<String, dynamic>>[];
     final providers = <String, dynamic>{};
     final destinations = <String, String>{};
+    final dns = routing.dns;
+    final dnsTarget = routing.effectiveDnsTarget;
+    final dnsViaVpn = dnsTarget.isVpn;
+    final dnsBlocked = dnsTarget.kind == RouteTarget.block.kind;
+    final fakeIp = routing.usesFakeDns;
     // Match known destination addresses without resolving unrelated domains.
-    final rules = <String>[
+    final rules = <String>[];
+    const localRules = <String>[
       'IP-CIDR,127.0.0.0/8,DIRECT,no-resolve',
       'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
       'IP-CIDR,172.16.0.0/12,DIRECT,no-resolve',
@@ -522,6 +608,9 @@ class Mihomo {
       'IP-CIDR6,fc00::/7,DIRECT,no-resolve',
       'IP-CIDR6,fe80::/10,DIRECT,no-resolve',
     ];
+    if (routing.options.bypassLocal && !dnsViaVpn) {
+      rules.addAll(localRules);
+    }
     Future<String> outbound(RouteTarget target) async {
       if (!target.isAssigned) {
         throw const MihomoException(
@@ -561,10 +650,6 @@ class Mihomo {
       return destinations[target.key] = group;
     }
 
-    final dns = routing.dns;
-    final dnsTarget = routing.effectiveDnsTarget;
-    final dnsBlocked = dnsTarget.kind == RouteTarget.block.kind;
-    final fakeIp = dnsTarget.isVpn;
     void addCondition(RuleCondition condition, String destination, bool vpn) {
       final fromIp =
           condition.kind == RuleKind.network ||
@@ -582,6 +667,9 @@ class Mihomo {
       dnsOutbound,
       dnsTarget.isVpn,
     );
+    if (routing.options.bypassLocal && dnsViaVpn) {
+      rules.addAll(localRules);
+    }
     List<String> dnsEndpoints(List<String> entries) => [
       for (final entry in entries)
         '${DnsSettings.endpoint(entry) ?? (throw MihomoException('Проверьте адрес DNS «$entry».'))}#$dnsOutbound',
@@ -689,13 +777,20 @@ class Mihomo {
       'allow-lan': false,
       'log-level': 'info',
       'unified-delay': true,
-      'ipv6': true,
+      'ipv6': routing.options.ipv6,
       'dns': {
         'enable': true,
+        if (dns.listen.isNotEmpty) 'listen': dns.listen,
+        'ipv6': dns.ipv6,
+        'prefer-h3': dns.preferH3,
+        if (dnsViaVpn) ...{'use-hosts': false, 'use-system-hosts': false},
         // A VPN DNS route can return a mapped address after upstream lookup.
         'enhanced-mode': fakeIp ? 'fake-ip' : 'redir-host',
         if (fakeIp) 'fake-ip-lookup': true,
+        'fake-ip-filter': dns.fakeIpFilter,
+        'fake-ip-filter-mode': dns.fakeIpFilterMode.name,
         if (routing.tun) 'fake-ip-range': '198.19.0.1/16',
+        'default-nameserver': dns.bootstrap,
         'nameserver': dnsBlocked
             ? ['rcode://refused']
             : dnsEndpoints(dns.primary),
@@ -704,13 +799,16 @@ class Mihomo {
           'fallback-lazy-query': true,
           'fallback-filter': {'geoip': false},
         },
-        'proxy-server-nameserver': ['system'],
+        'proxy-server-nameserver': dns.proxyServers,
+        if (dnsTarget.kind == RouteTarget.direct.kind &&
+            dns.directServers.isNotEmpty)
+          'direct-nameserver': dns.directServers,
       },
       if (routing.tun) ...{
         'tun': {
           'enable': true,
           'device': 'vrout',
-          'stack': 'mixed',
+          'stack': routing.options.tunStack.name,
           'auto-route': true,
           'auto-detect-interface': routing.networkInterface.isEmpty,
           'strict-route': true,
@@ -912,11 +1010,12 @@ class CoreSession {
           as Map<String, dynamic>;
 
   Future<int> measureDelay(
-    RouteTarget target, {
+    RouteTarget target,
+    CoreOptions options,
+    Uri url, {
     int providerIndex = -1,
-    Uri? url,
   }) async {
-    const timeout = Duration(seconds: 8);
+    final timeout = Duration(milliseconds: options.timeout);
     final path = Uri(
       pathSegments: [
         '',
@@ -933,14 +1032,25 @@ class CoreSession {
         ],
       ],
       queryParameters: {
-        'url': url?.toString() ?? 'https://www.gstatic.com/generate_204',
+        'url': url.toString(),
         'timeout': '${timeout.inMilliseconds}',
+        'method': options.pingMethod.name.toUpperCase(),
+        'keepalive': '${options.keepAlive}',
       },
     );
-    final sample = await get(
-      path.toString(),
-      timeout: timeout + const Duration(seconds: 2),
-    );
+    final sample =
+        jsonDecode(
+              await _request(
+                'GET',
+                path.toString(),
+                timeout: timeout + const Duration(seconds: 2),
+                requireDelayOptions:
+                    options.pingMethod != PingMethod.head ||
+                    !options.keepAlive ||
+                    options.timeout > 32767,
+              ),
+            )
+            as Map<String, dynamic>;
     return (sample['delay'] as num).toInt();
   }
 
@@ -949,6 +1059,7 @@ class CoreSession {
     String path, {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 2),
+    bool requireDelayOptions = false,
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 1);
     try {
@@ -959,6 +1070,10 @@ class CoreSession {
         request.write(jsonEncode(body));
       }
       final response = await request.close().timeout(timeout);
+      if (requireDelayOptions &&
+          response.headers.value('x-vrout-delay-options') != '1') {
+        throw const UnsupportedDelayOptions();
+      }
       if (response.statusCode != 200 && response.statusCode != 204) {
         throw MihomoException('API mihomo: HTTP ${response.statusCode}.');
       }

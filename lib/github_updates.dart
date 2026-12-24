@@ -17,8 +17,9 @@ enum UpdateComponent {
 }
 
 class BinaryRelease {
-  const BinaryRelease(this.version, this.url, this.sha256);
+  const BinaryRelease(this.version, this.url, this.sha256, {this.notes = ''});
   final String version, sha256;
+  final String notes;
   final Uri url;
 
   bool newerThan(String? current) {
@@ -200,7 +201,12 @@ class GithubUpdates {
           asset['browser_download_url'] == url &&
           digest is String &&
           RegExp(r'^sha256:[a-f0-9]{64}$').hasMatch(digest)) {
-        return BinaryRelease(version, Uri.parse(url), digest.substring(7));
+        return BinaryRelease(
+          version,
+          Uri.parse(url),
+          digest.substring(7),
+          notes: (data['body'] as String? ?? '').trim(),
+        );
       }
     }
     throw const FormatException(

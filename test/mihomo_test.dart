@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vrout/core_options.dart';
 import 'package:vrout/mihomo.dart';
 import 'package:vrout/routing.dart';
 import 'package:vrout/telemetry.dart';
@@ -36,6 +37,114 @@ Future<void> waitForSample(bool Function() ready, String field) async {
 
 void main() {
   final executable = Platform.environment['VROUT_TEST_MIHOMO'];
+  test(
+    'persists advanced DNS and core options and emits them in the config',
+    () async {
+      final work = await Directory.systemTemp.createTemp('vrout-core-options-');
+      addTearDown(() => work.delete(recursive: true));
+      final routing = Routing(
+        rules: [],
+        tun: true,
+        options: const CoreOptions(
+          tunStack: TunStack.mips,
+          ipv6: false,
+          bypassLocal: false,
+        ),
+        dns: const DnsSettings(
+          listen: '127.0.0.1:1053',
+          ipv6: true,
+          preferH3: true,
+          mode: DnsMode.fakeIp,
+          fakeIpFilter: ['+.example.org'],
+          fakeIpFilterMode: FakeIpFilterMode.whitelist,
+          bootstrap: ['1.1.1.1'],
+          proxyServers: ['9.9.9.9'],
+          directServers: ['8.8.8.8'],
+        ),
+      );
+      final saved = Routing.fromJson(
+        jsonDecode(jsonEncode(routing)) as Map<String, dynamic>,
+      );
+      final config = await Mihomo.writeConfig(saved, work);
+      expect(config['ipv6'], isFalse);
+      expect(config['tun']['stack'], 'mips');
+      expect(
+        (config['rules'] as List).any((rule) => localRules.contains(rule)),
+        isFalse,
+      );
+      expect(config['dns'], containsPair('listen', '127.0.0.1:1053'));
+      expect(config['dns'], containsPair('ipv6', true));
+      expect(config['dns'], containsPair('prefer-h3', true));
+      expect(config['dns'], containsPair('enhanced-mode', 'redir-host'));
+      expect(config['dns'], containsPair('fake-ip-filter', ['+.example.org']));
+      expect(config['dns'], containsPair('fake-ip-filter-mode', 'whitelist'));
+      expect(config['dns'], containsPair('default-nameserver', ['1.1.1.1']));
+      expect(
+        config['dns'],
+        containsPair('proxy-server-nameserver', ['9.9.9.9']),
+      );
+      expect(config['dns'], containsPair('direct-nameserver', ['8.8.8.8']));
+    },
+  );
+
+  test(
+    'uses HEAD without keepalive, TCP without HTTP and ICMP on Windows',
+    () async {
+      final destination = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => destination.close(force: true));
+      final requests = <String>[];
+      destination.listen((request) {
+        requests.add(request.method);
+        request.response.statusCode = HttpStatus.noContent;
+        unawaited(request.response.close());
+      });
+      final core = Mihomo(() {});
+      final uri = Uri.parse('http://127.0.0.1:${destination.port}/ping');
+      final routing = Routing(
+        rules: [],
+        corePath: executable!,
+        options: const CoreOptions(
+          pingMethod: PingMethod.head,
+          keepAlive: false,
+        ),
+      );
+      expect(
+        await core.measureDelay(routing, RouteTarget.direct, url: uri),
+        greaterThanOrEqualTo(1),
+      );
+      expect(requests, ['HEAD']);
+      expect(
+        await core.measureDelay(
+          routing.copyWith(
+            options: routing.options.copyWith(pingMethod: PingMethod.tcp),
+          ),
+          RouteTarget.direct,
+          url: uri,
+        ),
+        greaterThanOrEqualTo(1),
+      );
+      expect(requests, ['HEAD']);
+      if (Platform.isWindows) {
+        expect(
+          await core.measureDelay(
+            routing.copyWith(
+              options: routing.options.copyWith(pingMethod: PingMethod.icmp),
+            ),
+            RouteTarget.direct,
+            url: uri,
+          ),
+          greaterThanOrEqualTo(1),
+        );
+      }
+    },
+    skip: executable == null
+        ? 'Set VROUT_TEST_MIHOMO to the vrout mihomo executable.'
+        : false,
+  );
+
   test('rejects duplicate and occupied custom inbound ports', () async {
     final occupied = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(occupied.close);
@@ -251,156 +360,233 @@ void main() {
     skip: executable == null,
   );
 
-  for (final throughVpn in [false, true]) {
-    final output = throughVpn ? 'VPN' : 'DIRECT';
-    test(
-      'TUN DNS returns the expected IPv4 address over $output',
-      () async {
-        final upstream = await RawDatagramSocket.bind(
+  for (final (output, mode) in [
+    ('DIRECT', DnsMode.fakeIp),
+    ('VPN', DnsMode.fakeIp),
+    ('VPN', DnsMode.proxy),
+    ('DIRECT', DnsMode.proxy),
+    ('REJECT', DnsMode.proxy),
+  ]) {
+    final throughVpn = output == 'VPN';
+    final otherTrafficViaVpn = output == 'DIRECT';
+    final fakeIp = throughVpn && mode == DnsMode.fakeIp;
+    final blocked = output == 'REJECT';
+    test('TUN DNS applies ${mode.name} over $output', () async {
+      final upstream = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(upstream.close);
+      var queries = 0;
+      Uint8List replyTo(List<int> request) {
+        queries++;
+        final missing = request[13] == 'm'.codeUnitAt(0);
+        final reply = Uint8List.fromList([
+          ...request,
+          if (!missing) ...[
+            0xc0,
+            0x0c,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            0,
+            30,
+            0,
+            4,
+            203,
+            0,
+            113,
+            42,
+          ],
+        ]);
+        reply[2] = 0x81;
+        reply[3] = missing ? 0x83 : 0x80;
+        reply[7] = missing ? 0 : 1;
+        return reply;
+      }
+
+      upstream.listen((event) {
+        if (event != RawSocketEvent.read) return;
+        final packet = upstream.receive();
+        if (packet == null) return;
+        upstream.send(replyTo(packet.data), packet.address, packet.port);
+      });
+      final dnsViaRelay = throughVpn && mode == DnsMode.proxy;
+      final relay = dnsViaRelay || otherTrafficViaVpn
+          ? await ServerSocket.bind(InternetAddress.loopbackIPv4, 0)
+          : null;
+      if (relay != null) {
+        addTearDown(relay.close);
+        relay.listen((socket) {
+          var connected = false;
+          final received = <int>[];
+          socket.listen((bytes) {
+            received.addAll(bytes);
+            if (!connected) {
+              final request = latin1.decode(received);
+              final end = request.indexOf('\r\n\r\n');
+              if (end < 0) return;
+              expect(request, startsWith('CONNECT 192.0.2.53:53 '));
+              socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
+              received.removeRange(0, end + 4);
+              connected = true;
+            }
+            if (received.length < 2) return;
+            final size = received[0] * 256 + received[1];
+            if (received.length < size + 2) return;
+            final answer = replyTo(received.sublist(2, size + 2));
+            socket.add([answer.length >> 8, answer.length & 255, ...answer]);
+            received.removeRange(0, size + 2);
+          }, onDone: socket.destroy);
+        });
+      }
+      final work = await Directory.systemTemp.createTemp('vrout-fake-dns-');
+      addTearDown(() => work.delete(recursive: true));
+      final routing = Routing(
+        tun: true,
+        rules: [],
+        fallback: otherTrafficViaVpn
+            ? const RouteTarget('VPN', 'fixture', 'Relay')
+            : RouteTarget.direct,
+        profiles: [
+          if (throughVpn || otherTrafficViaVpn)
+            Subscription(
+              'fixture',
+              'Fixture',
+              '',
+              relay == null
+                  ? '{"proxies":[{"name":"Relay","type":"direct","udp":true}]}'
+                  : '{"proxies":[{"name":"Relay","type":"http","server":"127.0.0.1","port":${relay.port}}]}',
+              const [VpnNode('Relay', 'Test')],
+            ),
+        ],
+        dns: DnsSettings(
+          mode: mode,
+          target: switch (output) {
+            'VPN' => const RouteTarget('VPN', 'fixture', 'Relay'),
+            'REJECT' => RouteTarget.block,
+            _ => RouteTarget.direct,
+          },
+          primary: [
+            if (!dnsViaRelay)
+              'udp://127.0.0.1:${upstream.port}'
+            else
+              'tcp://192.0.2.53:53',
+          ],
+          fallback: [],
+          directServers: ['udp://127.0.0.1:${upstream.port}'],
+        ),
+      );
+      final config = await Mihomo.writeConfig(routing, work);
+      expect(config['dns']['enhanced-mode'], fakeIp ? 'fake-ip' : 'redir-host');
+      expect(config['dns']['fake-ip-lookup'], fakeIp ? isTrue : isNull);
+      expect(
+        config['dns']['nameserver'].single,
+        blocked
+            ? 'rcode://refused'
+            : endsWith(throughVpn ? '#vrout-out-1' : '#DIRECT'),
+      );
+      if (throughVpn) {
+        expect(config['dns']['use-hosts'], isFalse);
+        expect(config['dns']['use-system-hosts'], isFalse);
+        expect(config['rules'].first, 'DST-PORT,53,vrout-out-1');
+      }
+      expect(
+        config['dns']['direct-nameserver'],
+        output == 'DIRECT' ? routing.dns.directServers : isNull,
+      );
+      final withFallback = await Mihomo.writeConfig(
+        routing.copyWith(dns: routing.dns.copyWith(fallback: ['9.9.9.9'])),
+        work,
+      );
+      expect(
+        withFallback['dns']['fallback'],
+        blocked
+            ? isNull
+            : ['tcp://9.9.9.9:53#${throughVpn ? 'vrout-out-1' : 'DIRECT'}'],
+      );
+      final port = await freePort();
+      config['dns']['listen'] = '127.0.0.1:$port';
+      final lines = <String>[];
+      final session = await CoreSession.open(
+        executable!,
+        work,
+        config
+          ..remove('mixed-port')
+          ..remove('tun'),
+        onLine: lines.add,
+      );
+      addTearDown(session.close);
+
+      Future<Uint8List> query(String label) async {
+        final client = await RawDatagramSocket.bind(
           InternetAddress.loopbackIPv4,
           0,
         );
-        addTearDown(upstream.close);
-        var queries = 0;
-        upstream.listen((event) {
-          if (event != RawSocketEvent.read) return;
-          final packet = upstream.receive();
-          if (packet == null) return;
-          queries++;
-          final missing = packet.data[13] == 'm'.codeUnitAt(0);
-          final reply = Uint8List.fromList([
-            ...packet.data,
-            if (!missing) ...[
-              0xc0,
-              0x0c,
+        try {
+          final response = Completer<Uint8List>();
+          client.listen((event) {
+            if (event != RawSocketEvent.read) return;
+            final packet = client.receive();
+            if (packet != null && !response.isCompleted) {
+              response.complete(packet.data);
+            }
+          });
+          client.send(
+            [
+              0x12,
+              0x34,
+              1,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              label.length,
+              ...ascii.encode(label),
+              7,
+              ...ascii.encode('example'),
+              0,
               0,
               1,
               0,
               1,
-              0,
-              0,
-              0,
-              30,
-              0,
-              4,
-              203,
-              0,
-              113,
-              42,
             ],
-          ]);
-          reply[2] = 0x81;
-          reply[3] = missing ? 0x83 : 0x80;
-          reply[7] = missing ? 0 : 1;
-          upstream.send(reply, packet.address, packet.port);
-        });
-        final work = await Directory.systemTemp.createTemp('vrout-fake-dns-');
-        addTearDown(() => work.delete(recursive: true));
-        final routing = Routing(
-          tun: true,
-          rules: [],
-          profiles: [
-            if (throughVpn)
-              const Subscription(
-                'fixture',
-                'Fixture',
-                '',
-                '{"proxies":[{"name":"Relay","type":"direct","udp":true}]}',
-                [VpnNode('Relay', 'Direct')],
-              ),
-          ],
-          dns: DnsSettings(
-            target: throughVpn
-                ? const RouteTarget('VPN', 'fixture', 'Relay')
-                : RouteTarget.direct,
-            primary: ['udp://127.0.0.1:${upstream.port}'],
-            fallback: [],
-          ),
-        );
-        final config = await Mihomo.writeConfig(routing, work);
-        expect(
-          config['dns']['enhanced-mode'],
-          throughVpn ? 'fake-ip' : 'redir-host',
-        );
-        expect(config['dns']['fake-ip-lookup'], throughVpn ? isTrue : isNull);
-        expect(
-          config['dns']['nameserver'].single,
-          endsWith(throughVpn ? '#vrout-out-1' : '#DIRECT'),
-        );
-        final port = await freePort();
-        config['dns']['listen'] = '127.0.0.1:$port';
-        final session = await CoreSession.open(
-          executable!,
-          work,
-          config
-            ..remove('mixed-port')
-            ..remove('tun'),
-        );
-        addTearDown(session.close);
-
-        Future<Uint8List> query(String label) async {
-          final client = await RawDatagramSocket.bind(
             InternetAddress.loopbackIPv4,
-            0,
+            port,
           );
-          try {
-            final response = Completer<Uint8List>();
-            client.listen((event) {
-              if (event != RawSocketEvent.read) return;
-              final packet = client.receive();
-              if (packet != null && !response.isCompleted) {
-                response.complete(packet.data);
-              }
-            });
-            client.send(
-              [
-                0x12,
-                0x34,
-                1,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                label.length,
-                ...ascii.encode(label),
-                7,
-                ...ascii.encode('example'),
-                0,
-                0,
-                1,
-                0,
-                1,
-              ],
-              InternetAddress.loopbackIPv4,
-              port,
-            );
-            return await response.future.timeout(const Duration(seconds: 6));
-          } finally {
-            client.close();
-          }
+          return await response.future.timeout(const Duration(seconds: 6));
+        } finally {
+          client.close();
         }
+      }
 
-        final answer = await query('present');
-        expect(queries, 1);
-        expect(answer[7], 1);
-        final address = answer.sublist(answer.length - 4);
-        if (throughVpn) {
-          expect(address.take(2), [198, 19]);
-        } else {
-          expect(address, [203, 0, 113, 42]);
-        }
-        final missing = await query('missing');
-        expect(queries, 2);
-        expect(missing[3] & 0x0f, 3);
-        expect(missing[7], 0);
-      },
-      skip: executable == null,
-    );
+      final answer = await query('present');
+      if (blocked) {
+        expect(answer[3] & 0x0f, 5);
+        expect(queries, 0);
+        return;
+      }
+      expect(queries, 1, reason: 'DNS reply: $answer\n${lines.join('\n')}');
+      expect(answer[7], 1);
+      final address = answer.sublist(answer.length - 4);
+      if (fakeIp) {
+        expect(address.take(2), [198, 19]);
+      } else {
+        expect(address, [203, 0, 113, 42]);
+      }
+      final missing = await query('missing');
+      expect(queries, 2);
+      expect(missing[3] & 0x0f, 3);
+      expect(missing[7], 0);
+    }, skip: executable == null);
   }
 
   test(

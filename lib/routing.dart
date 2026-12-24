@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'core_options.dart';
 import 'subscription_metadata.dart';
 
 const dnsRuleId = 'dns-queries';
@@ -229,7 +230,7 @@ class VpnNode {
       VpnNode(json['name'], json['type']);
 }
 
-const defaultSubscriptionUserAgent = 'mihomo';
+const defaultSubscriptionUserAgent = 'vrout';
 typedef SubscriptionDetails = ({
   String name,
   String url,
@@ -290,6 +291,15 @@ class DnsSettings {
     this.target = RouteTarget.direct,
     this.primary = defaultPrimary,
     this.fallback = defaultFallback,
+    this.listen = '',
+    this.ipv6 = false,
+    this.preferH3 = false,
+    this.mode = DnsMode.fakeIp,
+    this.fakeIpFilter = defaultFakeIpFilter,
+    this.fakeIpFilterMode = FakeIpFilterMode.blacklist,
+    this.bootstrap = defaultBootstrap,
+    this.proxyServers = const ['system'],
+    this.directServers = const [],
   });
 
   static const defaultPrimary = [
@@ -299,12 +309,55 @@ class DnsSettings {
     'tls://8.8.8.8:853',
   ];
   static const defaultFallback = ['77.88.8.8', '9.9.9.9'];
+  static const defaultBootstrap = [
+    '114.114.114.114',
+    '223.5.5.5',
+    '8.8.8.8',
+    '1.0.0.1',
+  ];
+  static const defaultFakeIpFilter = [
+    'dns.msftnsci.com',
+    'www.msftnsci.com',
+    'www.msftconnecttest.com',
+  ];
 
   final RouteTarget target;
   final List<String> primary, fallback;
+  final String listen;
+  final bool ipv6, preferH3;
+  final DnsMode mode;
+  final FakeIpFilterMode fakeIpFilterMode;
+  final List<String> fakeIpFilter, bootstrap, proxyServers, directServers;
 
-  DnsSettings withTarget(RouteTarget target) =>
-      DnsSettings(target: target, primary: primary, fallback: fallback);
+  DnsSettings withTarget(RouteTarget target) => copyWith(target: target);
+
+  DnsSettings copyWith({
+    RouteTarget? target,
+    List<String>? primary,
+    List<String>? fallback,
+    String? listen,
+    bool? ipv6,
+    bool? preferH3,
+    DnsMode? mode,
+    List<String>? fakeIpFilter,
+    FakeIpFilterMode? fakeIpFilterMode,
+    List<String>? bootstrap,
+    List<String>? proxyServers,
+    List<String>? directServers,
+  }) => DnsSettings(
+    target: target ?? this.target,
+    primary: primary ?? this.primary,
+    fallback: fallback ?? this.fallback,
+    listen: listen ?? this.listen,
+    ipv6: ipv6 ?? this.ipv6,
+    preferH3: preferH3 ?? this.preferH3,
+    mode: mode ?? this.mode,
+    fakeIpFilter: fakeIpFilter ?? this.fakeIpFilter,
+    fakeIpFilterMode: fakeIpFilterMode ?? this.fakeIpFilterMode,
+    bootstrap: bootstrap ?? this.bootstrap,
+    proxyServers: proxyServers ?? this.proxyServers,
+    directServers: directServers ?? this.directServers,
+  );
 
   static String? endpoint(String input) {
     if (input.contains(RegExp(r'[\s#%]'))) return null;
@@ -317,11 +370,12 @@ class DnsSettings {
     }
     final uri = Uri.tryParse(input);
     if (uri == null ||
-        !['https', 'tls', 'tcp', 'udp'].contains(uri.scheme) ||
+        !['https', 'tls', 'tcp', 'udp', 'quic', 'h3'].contains(uri.scheme) ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         (uri.hasPort && (uri.port < 1 || uri.port > 65535)) ||
-        (uri.scheme != 'https' && (uri.path.isNotEmpty || uri.hasQuery))) {
+        (!['https', 'h3'].contains(uri.scheme) &&
+            (uri.path.isNotEmpty || uri.hasQuery))) {
       return null;
     }
     return uri.toString();
@@ -331,6 +385,15 @@ class DnsSettings {
     'target': target.key,
     'primary': primary,
     'fallback': fallback,
+    'listen': listen,
+    'ipv6': ipv6,
+    'preferH3': preferH3,
+    'mode': mode.name,
+    'fakeIpFilter': fakeIpFilter,
+    'fakeIpFilterMode': fakeIpFilterMode.name,
+    'bootstrap': bootstrap,
+    'proxyServers': proxyServers,
+    'directServers': directServers,
   };
 
   factory DnsSettings.fromJson(Map<String, dynamic> json) => DnsSettings(
@@ -339,6 +402,28 @@ class DnsSettings {
         : RouteTarget.fromKey(json['target']),
     primary: (json['primary'] as List?)?.cast<String>() ?? defaultPrimary,
     fallback: (json['fallback'] as List?)?.cast<String>() ?? defaultFallback,
+    listen: json['listen'] as String? ?? '',
+    ipv6: json['ipv6'] == true,
+    preferH3: json['preferH3'] == true,
+    mode: switch (json['mode']) {
+      'proxy' => DnsMode.proxy,
+      'redirHost'
+          when json['target'] is String &&
+              RouteTarget.fromKey(json['target']).isVpn =>
+        DnsMode.proxy,
+      _ => DnsMode.fakeIp,
+    },
+    fakeIpFilter:
+        (json['fakeIpFilter'] as List?)?.cast<String>() ?? defaultFakeIpFilter,
+    fakeIpFilterMode: enumSetting(
+      FakeIpFilterMode.values,
+      json['fakeIpFilterMode'],
+      FakeIpFilterMode.blacklist,
+    ),
+    bootstrap: (json['bootstrap'] as List?)?.cast<String>() ?? defaultBootstrap,
+    proxyServers:
+        (json['proxyServers'] as List?)?.cast<String>() ?? const ['system'],
+    directServers: (json['directServers'] as List?)?.cast<String>() ?? const [],
   );
 }
 
@@ -394,6 +479,7 @@ class Routing {
   Routing({
     required List<RouteRule> rules,
     DnsSettings? dns,
+    this.options = const CoreOptions(),
     this.rulePresets = const [],
     this.fallback = RouteTarget.direct,
     this.profiles = const [],
@@ -425,7 +511,11 @@ class Routing {
 
   final List<RouteRule> rules;
   final DnsSettings dns;
+  final CoreOptions options;
   RouteTarget get effectiveDnsTarget => tun ? dns.target : RouteTarget.direct;
+  bool get usesFakeDns =>
+      effectiveDnsTarget.isVpn && dns.mode == DnsMode.fakeIp;
+
   final List<RulePreset> rulePresets;
   final RouteTarget fallback;
   final List<Subscription> profiles;
@@ -441,6 +531,7 @@ class Routing {
       identical(rules, other.rules) &&
       identical(rulePresets, other.rulePresets) &&
       identical(dns, other.dns) &&
+      _coreNetworkingMatches(other) &&
       identical(profiles, other.profiles) &&
       identical(inbounds, other.inbounds) &&
       fallback.key == other.fallback.key &&
@@ -450,11 +541,17 @@ class Routing {
       tun == other.tun &&
       systemProxy == other.systemProxy;
 
+  bool _coreNetworkingMatches(Routing other) =>
+      options.ipv6 == other.options.ipv6 &&
+      options.tunStack == other.options.tunStack &&
+      options.bypassLocal == other.options.bypassLocal;
+
   factory Routing.initial() => Routing(rules: const []);
 
   Routing copyWith({
     List<RouteRule>? rules,
     DnsSettings? dns,
+    CoreOptions? options,
     List<RulePreset>? rulePresets,
     RouteTarget? fallback,
     List<Subscription>? profiles,
@@ -468,6 +565,7 @@ class Routing {
   }) => Routing(
     rules: rules ?? this.rules,
     dns: dns ?? this.dns,
+    options: options ?? this.options,
     rulePresets: rulePresets ?? this.rulePresets,
     fallback: fallback ?? this.fallback,
     profiles: profiles ?? this.profiles,
@@ -527,6 +625,7 @@ class Routing {
   Map<String, dynamic> toJson() => {
     'rules': rules,
     'dns': dns,
+    'options': options,
     'rulePresets': rulePresets,
     'fallback': fallback.key,
     'profiles': profiles,
@@ -617,6 +716,7 @@ class Routing {
           .map((item) => ProxyInbound.fromJson(item as Map<String, dynamic>))
           .toList(),
       corePath: json['corePath'],
+      options: CoreOptions.fromJson(json['options']),
       networkInterface: json['networkInterface'] as String? ?? '',
       tun: json['tun'],
       systemProxy: json['systemProxy'] as bool? ?? false,

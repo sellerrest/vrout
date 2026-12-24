@@ -1,4 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'glass_surface.dart';
+
+class VroutMark extends StatelessWidget {
+  const VroutMark({super.key, this.size = 52});
+
+  final double size;
+  static const color = Color(0xFF9197A0);
+
+  @override
+  Widget build(BuildContext context) =>
+      Icon(Icons.alt_route_rounded, color: color, size: size);
+}
 
 class Palette {
   static const background = Color(0xFF101218);
@@ -9,14 +21,10 @@ class Palette {
   static const raised = Color(0xFF222A38);
   static const hover = Color(0xFF2C3748);
   static const border = Color(0xFF323E51);
-  static const controlBorder = Color(0xFF64748E);
   static const dots = Color(0xFF354255);
-  static const routeLine = Color(0xFF789BC2);
-  static const inactiveRouteLine = Color(0xFF6D7B90);
   static const text = Color(0xFFF1F5FC);
   static const muted = Color(0xFFA9B8CD);
   static const accent = Color(0xFF8DCAFF);
-  static const accentWash = Color(0xFF233952);
   static const onAccent = Color(0xFF0D253B);
   static const green = Color(0xFF80DEBB);
   static const greenWash = Color(0xFF1C3A35);
@@ -41,39 +49,76 @@ const sectionLabel = TextStyle(
   letterSpacing: 1.35,
 );
 
-ThemeData vroutTheme() {
-  const base = ColorScheme.dark(
-    primary: Palette.accent,
-    onPrimary: Palette.onAccent,
-    surface: Palette.surface,
-    onSurface: Palette.text,
-    onSurfaceVariant: Palette.muted,
-    outline: Palette.border,
-    error: Palette.red,
+Color contrastingText(Color color) =>
+    color.computeLuminance() > .179 ? Colors.black : Colors.white;
+
+ThemeData vroutTheme({
+  Color accent = Palette.accent,
+  String fontFamily = 'Manrope',
+  Brightness brightness = Brightness.dark,
+  Color? backgroundColor,
+  Color? surfaceColor,
+  int glass = 0,
+  bool blurSidebar = false,
+}) {
+  final dark = brightness == Brightness.dark;
+  final seeded = ColorScheme.fromSeed(
+    seedColor: accent,
+    brightness: brightness,
+  );
+  final background =
+      backgroundColor ?? (dark ? Colors.black : const Color(0xFFF8F8F8));
+  final surface =
+      surfaceColor ??
+      (dark ? const Color(0xFF191919) : const Color(0xFFEEEEEE));
+  final foreground = contrastingText(background);
+  final surfaceForeground = contrastingText(surface);
+  Color surfaceTone(double opacity) =>
+      Color.alphaBlend(surfaceForeground.withValues(alpha: opacity), surface);
+  final base = seeded.copyWith(
+    primary: accent,
+    onPrimary: contrastingText(accent),
+    primaryContainer: Color.alphaBlend(accent.withValues(alpha: .19), surface),
+    onPrimaryContainer: surfaceForeground,
+    surface: background,
+    surfaceContainer: surface,
+    surfaceContainerLow: surface,
+    surfaceContainerHigh: surfaceTone(.045),
+    surfaceContainerHighest: surfaceTone(.085),
+    onSurface: foreground,
+    onSurfaceVariant: Color.alphaBlend(
+      foreground.withValues(alpha: .72),
+      background,
+    ),
+    outline: surfaceTone(.31),
+    outlineVariant: surfaceTone(.15),
+    error: dark ? Palette.red : seeded.error,
   );
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(11));
-  final buttonText = const TextStyle(
-    fontFamily: 'Manrope',
+  final buttonText = TextStyle(
+    fontFamily: fontFamily,
     fontWeight: FontWeight.w700,
     fontSize: 14,
     height: 1.25,
   );
   return ThemeData(
     useMaterial3: true,
-    fontFamily: 'Manrope',
+    extensions: [GlassAppearance(glass, blurSidebar)],
+    fontFamily: fontFamily,
+    fontFamilyFallback: const ['Manrope', 'Segoe UI'],
     colorScheme: base,
-    scaffoldBackgroundColor: Palette.background,
+    scaffoldBackgroundColor: base.surface,
     popupMenuTheme: PopupMenuThemeData(
-      color: Palette.raised,
+      color: base.surfaceContainerHigh.withValues(alpha: glass == 0 ? 1 : .91),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Palette.border),
+        side: BorderSide(color: base.outlineVariant),
       ),
       menuPadding: const EdgeInsets.symmetric(vertical: 6),
     ),
-    dividerColor: Palette.border,
-    dividerTheme: const DividerThemeData(color: Palette.border),
+    dividerColor: base.outlineVariant,
+    dividerTheme: DividerThemeData(color: base.outlineVariant),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         shape: shape,
@@ -83,8 +128,8 @@ ThemeData vroutTheme() {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: Palette.text,
-        side: const BorderSide(color: Palette.border),
+        foregroundColor: base.onSurface,
+        side: BorderSide(color: base.outlineVariant),
         shape: shape,
         minimumSize: const Size(0, 42),
         textStyle: buttonText,
@@ -93,20 +138,23 @@ ThemeData vroutTheme() {
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       filled: true,
-      fillColor: Palette.canvas,
+      fillColor: base.surfaceContainerLow,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Palette.controlBorder),
+        borderSide: BorderSide(color: base.outline),
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: Palette.surface,
+      barrierColor: Colors.black.withValues(alpha: .44),
+      backgroundColor: base.surfaceContainer.withValues(
+        alpha: glass == 0 ? 1 : .94,
+      ),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: Palette.border),
+        side: BorderSide(color: base.outlineVariant),
       ),
     ),
   );
@@ -120,8 +168,12 @@ class IconTile extends StatelessWidget {
     super.key,
     this.size = 36,
   });
+  const IconTile.accent(this.icon, {super.key, this.size = 36})
+    : foreground = null,
+      background = null;
+
   final IconData icon;
-  final Color foreground, background;
+  final Color? foreground, background;
   final double size;
 
   @override
@@ -129,10 +181,14 @@ class IconTile extends StatelessWidget {
     width: size,
     height: size,
     decoration: BoxDecoration(
-      color: background,
+      color: background ?? Theme.of(context).colorScheme.primaryContainer,
       borderRadius: BorderRadius.circular(9),
     ),
-    child: Icon(icon, size: size * .52, color: foreground),
+    child: Icon(
+      icon,
+      size: size * .52,
+      color: foreground ?? Theme.of(context).colorScheme.primary,
+    ),
   );
 }
 

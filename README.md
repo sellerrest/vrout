@@ -1,10 +1,14 @@
 # vrout
 
+[GPL-3.0](LICENSE)
+
 VPN-клиент для Windows на Flutter / Dart с ядром mihomo. На панели можно собрать схему **Клиент → правило → сервер VPN / Прямой / Блок**.
 
 ## Запуск
 
-Для сборки требуются Flutter 3.41 или новее и Visual Studio с компонентом **Desktop development with C++**.
+Для сборки требуются Flutter 3.50.4 или новее и Visual Studio с компонентом **Desktop development with C++**.
+
+Стекло в диалогах и раскрывающихся списках работает на [prism_ui 0.2.0](https://pub.dev/packages/prism_ui/versions/0.2.0) по лицензии GPL-3.0.
 
 ```powershell
 flutter pub get

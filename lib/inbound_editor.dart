@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'glass_select.dart';
 import 'package:flutter/services.dart';
 
-import 'editor.dart';
 import 'routing.dart';
 import 'theme.dart';
+import 'vrout_dialog.dart';
 
 class InboundEditor extends StatefulWidget {
   const InboundEditor({
@@ -62,8 +63,10 @@ class _InboundEditorState extends State<InboundEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => RuleDialog(
-    title: widget.initial.port == 0 ? 'Добавить вход' : 'Редактировать вход',
+  Widget build(BuildContext context) => VroutDialog(
+    title: Text(
+      widget.initial.port == 0 ? 'Добавить вход' : 'Редактировать вход',
+    ),
     icon: Icons.lan_outlined,
     content: IgnorePointer(
       ignoring: checking,
@@ -86,7 +89,7 @@ class _InboundEditorState extends State<InboundEditor> {
                     : null,
               ),
               const SizedBox(height: 8),
-              DropdownButtonFormField<InboundProtocol>(
+              GlassSelect<InboundProtocol>(
                 initialValue: protocol,
                 decoration: const InputDecoration(labelText: 'Протокол'),
                 items: [

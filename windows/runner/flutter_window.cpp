@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <set>
 #include <shellapi.h>
 #include <wininet.h>
 
@@ -8,10 +9,49 @@
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "resource.h"
 #include "utils.h"
 
 namespace {
 using flutter::EncodableValue;
+
+constexpr UINT kTrayMessage = WM_APP + 12;
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunName[] = L"vrout";
+
+std::wstring AutostartCommand(bool legacy = false) {
+  wchar_t path[32768]{};
+  const DWORD size = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+  if (!size || size >= ARRAYSIZE(path)) return {};
+  return L"\"" + std::wstring(path, size) +
+         (legacy ? L"\" --start-in-tray" : L"\"");
+}
+
+bool IsAutostartEnabled(const std::wstring& command) {
+  if (command.empty()) return false;
+  wchar_t value[32768]{};
+  DWORD bytes = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunName, RRF_RT_REG_SZ,
+                      nullptr, value, &bytes) == ERROR_SUCCESS &&
+         _wcsicmp(value, command.c_str()) == 0;
+}
+
+NOTIFYICONDATAW TrayData(HWND window) {
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
+  data.hWnd = window;
+  data.uID = 1;
+  return data;
+}
+
+int CALLBACK CollectFont(const LOGFONTW* font, const TEXTMETRICW*, DWORD,
+                         LPARAM data) {
+  auto* families = reinterpret_cast<std::set<std::wstring>*>(data);
+  if (font->lfFaceName[0] && font->lfFaceName[0] != L'@') {
+    families->emplace(font->lfFaceName);
+  }
+  return 1;
+}
 
 void RegisterWindowChrome(flutter::BinaryMessenger* messenger, HWND window) {
   flutter::MethodChannel<EncodableValue> channel(
@@ -20,6 +60,22 @@ void RegisterWindowChrome(flutter::BinaryMessenger* messenger, HWND window) {
     const auto& method = call.method_name();
     if (method == "isMaximized") {
       result->Success(EncodableValue(IsZoomed(window) != FALSE));
+      return;
+    }
+    if (method == "systemFonts") {
+      std::set<std::wstring> families;
+      if (HDC dc = GetDC(window)) {
+        LOGFONTW filter{};
+        filter.lfCharSet = DEFAULT_CHARSET;
+        EnumFontFamiliesExW(dc, &filter, CollectFont,
+                            reinterpret_cast<LPARAM>(&families), 0);
+        ReleaseDC(window, dc);
+      }
+      flutter::EncodableList fonts;
+      for (const auto& font : families) {
+        fonts.emplace_back(Utf8FromUtf16(font.c_str()));
+      }
+      result->Success(EncodableValue(std::move(fonts)));
       return;
     }
     if (method == "minimize") {
@@ -106,7 +162,19 @@ void RegisterWindowsControls(flutter::BinaryMessenger* messenger, HWND window) {
           : pid && GetLastError() == ERROR_ACCESS_DENIED;
       if (process) CloseHandle(process);
       result->Success(EncodableValue(running));
-    } else if (method == "launchElevated") {
+    } else if (method == "openUrl") {
+      const auto* url = call.arguments()
+          ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (!url || url->rfind("https://", 0) != 0) {
+        result->Error("url", "Expected an HTTPS URL");
+        return;
+      }
+      const std::wstring wide(url->begin(), url->end());
+      const auto launched = ShellExecuteW(window, L"open", wide.c_str(),
+                                          nullptr, nullptr, SW_SHOWNORMAL);
+      if (reinterpret_cast<INT_PTR>(launched) > 32) result->Success();
+      else result->Error("url", "Cannot open the URL");
+    } else if (method == "launchElevated" || method == "elevateOnStartup") {
       std::wstring path(32768, L'\0');
       const DWORD length = GetModuleFileNameW(nullptr, path.data(),
                                               static_cast<DWORD>(path.size()));
@@ -122,7 +190,10 @@ void RegisterWindowsControls(flutter::BinaryMessenger* messenger, HWND window) {
       request.hwnd = window;
       request.lpVerb = L"runas";
       request.lpFile = path.c_str();
-      request.lpParameters = L"--connect-tun";
+      const auto* reconnect = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+      request.lpParameters = method == "launchElevated" ? L"--connect-tun" :
+          reconnect && *reconnect ? L"--elevation-attempted --connect-after-update" :
+                                    L"--elevation-attempted";
       request.lpDirectory = folder.c_str();
       request.nShow = SW_SHOWMAXIMIZED;
       if (ShellExecuteExW(&request)) {
@@ -187,8 +258,8 @@ void RegisterWindowsControls(flutter::BinaryMessenger* messenger, HWND window) {
 }
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool start_hidden)
+    : project_(project), start_hidden_(start_hidden) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -210,10 +281,61 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   RegisterWindowsControls(flutter_controller_->engine()->messenger(), GetHandle());
   RegisterWindowChrome(flutter_controller_->engine()->messenger(), GetHandle());
+  taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+  flutter::MethodChannel<EncodableValue> tray(
+      flutter_controller_->engine()->messenger(), "vrout/tray",
+      &flutter::StandardMethodCodec::GetInstance());
+  tray.SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto& method = call.method_name();
+    const auto* enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+    if (method == "getAutostart") {
+      result->Success(EncodableValue(IsAutostartEnabled(AutostartCommand()) ||
+                                    IsAutostartEnabled(AutostartCommand(true))));
+    } else if (method == "setAutostart" && enabled) {
+      const auto command = AutostartCommand();
+      LSTATUS status = ERROR_SUCCESS;
+      if (command.empty()) {
+        status = ERROR_INVALID_PARAMETER;
+      } else if (*enabled) {
+        status = RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunName, REG_SZ,
+            command.c_str(), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+      } else if (IsAutostartEnabled(command) ||
+                 IsAutostartEnabled(AutostartCommand(true))) {
+        status = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunName);
+      }
+      if (status == ERROR_SUCCESS) result->Success();
+      else result->Error("autostart", "Unable to update Windows autostart");
+    } else if (method == "setStartInTray" && enabled) {
+      start_hidden_ = *enabled;
+      result->Success();
+    } else if (method == "setMinimizeToTray" && enabled) {
+      close_to_tray_ = *enabled;
+      if (close_to_tray_) ShowTrayIcon(GetHandle());
+      else if (tray_added_ && IsWindowVisible(GetHandle())) {
+        auto data = TrayData(GetHandle());
+        Shell_NotifyIconW(NIM_DELETE, &data);
+        tray_added_ = false;
+      }
+      result->Success();
+    } else if (method == "syncTrayStatus" && enabled) {
+      connected_ = *enabled;
+      if (tray_added_) ShowTrayIcon(GetHandle());
+      result->Success();
+    } else if (method == "cancelExit") {
+      quitting_ = false;
+      result->Success();
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (start_hidden_ && ShowTrayIcon(GetHandle())) {
+      ShowWindow(GetHandle(), SW_HIDE);
+    } else {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -225,6 +347,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (tray_added_) {
+    auto data = TrayData(GetHandle());
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    tray_added_ = false;
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -232,10 +359,75 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+bool FlutterWindow::ShowTrayIcon(HWND window) {
+  auto data = TrayData(window);
+  data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  data.uCallbackMessage = kTrayMessage;
+  data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  lstrcpynW(data.szTip, connected_ ? L"vrout — VPN подключён" : L"vrout — отключён",
+            ARRAYSIZE(data.szTip));
+  tray_added_ = Shell_NotifyIconW(tray_added_ ? NIM_MODIFY : NIM_ADD, &data) != FALSE;
+  return tray_added_;
+}
+
+void FlutterWindow::RestoreWindow(HWND window) {
+  const bool minimized = IsIconic(window) != FALSE;
+  ShowWindow(window, minimized ? SW_RESTORE : SW_SHOW);
+  if (!IsWindowVisible(window)) {
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+  }
+  SetForegroundWindow(window);
+  if (!close_to_tray_ && tray_added_) {
+    auto data = TrayData(window);
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    tray_added_ = false;
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && close_to_tray_ && !quitting_ && ShowTrayIcon(hwnd)) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+  if (message == WM_DESTROY && tray_added_) {
+    auto data = TrayData(hwnd);
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    tray_added_ = false;
+  }
+  if (taskbar_created_ && message == taskbar_created_) {
+    tray_added_ = false;
+    if (close_to_tray_ || !IsWindowVisible(hwnd)) {
+      if (!ShowTrayIcon(hwnd)) RestoreWindow(hwnd);
+    }
+    return 0;
+  }
+  if (message == kTrayMessage) {
+    if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) RestoreWindow(hwnd);
+    if (lparam == WM_RBUTTONUP) {
+      HMENU menu = CreatePopupMenu();
+      if (!menu) return 0;
+      AppendMenuW(menu, MF_STRING, 1, L"Открыть vrout");
+      AppendMenuW(menu, MF_STRING, 2, L"Выход");
+      POINT cursor{};
+      GetCursorPos(&cursor);
+      SetForegroundWindow(hwnd);
+      const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                         cursor.x, cursor.y, 0, hwnd, nullptr);
+      DestroyMenu(menu);
+      PostMessage(hwnd, WM_NULL, 0, 0);
+      if (command == 1) RestoreWindow(hwnd);
+      if (command == 2) {
+        RestoreWindow(hwnd);
+        quitting_ = true;
+        PostMessage(hwnd, WM_CLOSE, 0, 0);
+      }
+    }
+    return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -248,7 +440,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) flutter_controller_->engine()->ReloadSystemFonts();
       break;
   }
 

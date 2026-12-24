@@ -2,9 +2,10 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'app_preferences.dart';
 import 'theme.dart';
 
 class WindowChrome extends StatefulWidget {
@@ -67,8 +68,10 @@ class _WindowChromeState extends State<WindowChrome>
         onPressed: () => action(method),
         icon: Icon(icon, size: 16),
         style: IconButton.styleFrom(
-          foregroundColor: Palette.text,
-          hoverColor: close ? Palette.redWash : Palette.hover,
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
+          hoverColor: close
+              ? Palette.redWash
+              : Theme.of(context).colorScheme.surfaceContainerHighest,
           shape: const RoundedRectangleBorder(),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -80,16 +83,20 @@ class _WindowChromeState extends State<WindowChrome>
   @override
   Widget build(BuildContext context) {
     final status = widget.busy
-        ? 'Выполняется…'
+        ? uiText(context, 'Выполняется…', 'Working…')
         : widget.running
-        ? 'Запущено'
-        : 'Остановлено';
+        ? uiText(context, 'Запущено', 'Running')
+        : uiText(context, 'Остановлено', 'Stopped');
     final controlsWidth = Platform.isWindows ? 120.0 : 0.0;
     return Material(
-      color: Palette.background,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Palette.border)),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
         ),
         child: LayoutBuilder(
           builder: (context, bounds) {
@@ -144,7 +151,9 @@ class _WindowChromeState extends State<WindowChrome>
                             style: caption.copyWith(
                               color: widget.running
                                   ? Palette.green
-                                  : Palette.muted,
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),

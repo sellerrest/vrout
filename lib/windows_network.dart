@@ -15,6 +15,12 @@ class WindowsNetwork {
   static Future<bool> relaunchElevated() async =>
       await channel.invokeMethod<bool>('launchElevated') == true;
 
+  static Future<bool> elevateOnStartup({required bool reconnect}) async =>
+      await channel.invokeMethod<bool>('elevateOnStartup', reconnect) == true;
+
+  static Future<void> openUrl(String url) =>
+      channel.invokeMethod<void>('openUrl', url);
+
   Future<void> recover(File journal) async {
     if (!Platform.isWindows || !await journal.exists()) return;
     final state =

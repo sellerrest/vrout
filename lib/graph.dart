@@ -1,19 +1,20 @@
 import 'dart:math' as math;
+import 'dart:ui' show PointMode;
 
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:flutter/foundation.dart'
+    show Float32List, listEquals, setEquals;
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'app_preferences.dart';
 import 'routing.dart';
 import 'theme.dart';
 
 const fallbackId = 'fallback';
-const localNetworkId = 'local-network';
 const _tunId = 'input-tun';
 const _systemId = 'input-system';
-const _localId = 'input-local';
-const _inputIds = [_tunId, _systemId, _localId];
+const _inputIds = [_tunId, _systemId];
 const _inputWidth = 224.0;
 const _ruleWidth = 238.0;
 const _outputWidth = 226.0;
@@ -67,34 +68,46 @@ Map<String, math.Point<double>> scenePositions(
   final inputStep = height + 28;
   final ruleStep = height + 24;
   final inputTop =
-      -(_tunHeight(height) + (2 + routing.inbounds.length) * inputStep) / 2;
-  final ruleTop = -(height + (routing.rules.length + 2) * ruleStep) / 2;
+      -(_tunHeight(height) * 2 + 28 + routing.inbounds.length * inputStep) / 2;
+  final ruleTop = -(height + (routing.rules.length + 1) * ruleStep) / 2;
   final targets = routing.graphTargets;
   final outputTop = -(height + (targets.length - 1) * inputStep) / 2;
   final systemY = inputTop + _tunHeight(height) + 28;
   return {
     _tunId: math.Point(0, inputTop),
     _systemId: math.Point(0, systemY),
-    _localId: math.Point(0, systemY + inputStep),
     for (final (index, inbound) in routing.inbounds.indexed)
-      inbound.coreName: math.Point(0, systemY + (index + 2) * inputStep),
+      inbound.coreName: math.Point(
+        0,
+        systemY + _tunHeight(height) + 28 + index * inputStep,
+      ),
     dnsRuleId: math.Point(ruleX, ruleTop),
-    localNetworkId: math.Point(ruleX, ruleTop + ruleStep),
     for (final (index, rule) in routing.rules.indexed)
-      rule.id: math.Point(ruleX, ruleTop + (index + 2) * ruleStep),
+      rule.id: math.Point(ruleX, ruleTop + (index + 1) * ruleStep),
     fallbackId: math.Point(
       ruleX,
-      ruleTop + (routing.rules.length + 2) * ruleStep,
+      ruleTop + (routing.rules.length + 1) * ruleStep,
     ),
     for (final (index, target) in targets.indexed)
       target.key: math.Point(outputX, outputTop + index * inputStep),
   };
 }
 
+class RouteGraphCamera {
+  double? scale;
+  Offset? offset;
+
+  void reset() {
+    scale = null;
+    offset = null;
+  }
+}
+
 class RouteGraph extends StatefulWidget {
   const RouteGraph({
     super.key,
     required this.routing,
+    required this.camera,
     required this.onConnect,
     required this.onEdit,
     required this.onMoveRule,
@@ -112,9 +125,12 @@ class RouteGraph extends StatefulWidget {
     required this.delays,
     required this.pinging,
     this.ruleIcons = const {},
+    this.canvasPattern = CanvasPattern.dots,
   });
 
   final Routing routing;
+  final RouteGraphCamera camera;
+  final CanvasPattern canvasPattern;
   final ValueChanged<RouteTarget> onRemove, onPing;
   final void Function(String id, RouteTarget target) onConnect;
   final ValueChanged<RouteRule> onEdit;
@@ -134,8 +150,9 @@ class RouteGraph extends StatefulWidget {
 
 class _RouteGraphState extends State<RouteGraph> {
   final focus = FocusNode();
-  double? scale;
-  Offset? offset;
+  final grid = _GridDots();
+  final dashPaths = <(int, int, double, bool, bool), Path>{};
+  double? dashZoom;
   Offset? cursor;
   String? connecting;
   String? hoveredRule;
@@ -146,8 +163,7 @@ class _RouteGraphState extends State<RouteGraph> {
   void didUpdateWidget(covariant RouteGraph oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_sameScene(oldWidget.routing, widget.routing)) {
-      scale = null;
-      offset = null;
+      widget.camera.reset();
       ruleDrag = null;
       if (connecting != fallbackId &&
           connecting != dnsRuleId &&
@@ -175,6 +191,8 @@ class _RouteGraphState extends State<RouteGraph> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
+      final colors = Theme.of(context).colorScheme;
+      final accent = colors.primary;
       final viewport = box.biggest;
       if (viewport.isEmpty) return const SizedBox.shrink();
       final drag = ruleDrag;
@@ -197,9 +215,11 @@ class _RouteGraphState extends State<RouteGraph> {
           ..._inputIds,
           ...inbounds.map((item) => item.coreName),
         ])
-          id: Size(_inputWidth, id == _tunId ? _tunHeight(height) : height),
+          id: Size(
+            _inputWidth,
+            _inputIds.contains(id) ? _tunHeight(height) : height,
+          ),
         for (final id in [
-          localNetworkId,
           dnsRuleId,
           ...rules.map((rule) => rule.id),
           fallbackId,
@@ -224,22 +244,24 @@ class _RouteGraphState extends State<RouteGraph> {
             math.max(10, viewport.height - 100) / area.height,
           )
           .clamp(.025, 1.75);
-      final zoom = scale ?? fitScale;
-      final camera =
-          offset ?? viewport.center(const Offset(0, -12)) - area.center * zoom;
+      final view = widget.camera;
+      final zoom = view.scale ?? fitScale;
+      if (dashZoom != zoom) {
+        dashPaths.clear();
+        dashZoom = zoom;
+      }
+      final center = viewport.center(const Offset(0, -12));
+      final camera = center + (view.offset ?? -area.center * zoom);
       Offset screen(Offset position) => camera + position * zoom;
       void zoomAt(Offset anchor, double factor) {
         final next = (zoom * factor).clamp(math.min(.06, zoom), 4.0).toDouble();
         setState(() {
-          offset = anchor - (anchor - camera) * next / zoom;
-          scale = next;
+          view.offset = anchor - (anchor - camera) * next / zoom - center;
+          view.scale = next;
         });
       }
 
-      void centerAll() => setState(() {
-        scale = null;
-        offset = null;
-      });
+      void centerAll() => setState(view.reset);
 
       Offset port(String id, {bool outgoing = false}) {
         final size = sizes[id]!;
@@ -247,17 +269,19 @@ class _RouteGraphState extends State<RouteGraph> {
       }
 
       final tun = widget.routing.tun;
-      final system = widget.routing.systemProxy;
+      final dnsTarget = widget.routing.effectiveDnsTarget;
+      final dnsActive = tun && dnsTarget.kind != RouteTarget.block.kind;
       final connector = Offset(
         math.max(
               port(_tunId, outgoing: true).dx,
-              port(_localId, outgoing: true).dx,
+              port(_systemId, outgoing: true).dx,
             ) +
             74,
-        (port(localNetworkId).dy + port(fallbackId).dy) / 2,
+        (port(rules.firstOrNull?.id ?? fallbackId).dy + port(fallbackId).dy) /
+            2,
       );
       final tunBranch = screen(port(_tunId, outgoing: true));
-      final tunLineColor = tun ? Palette.routeLine : Palette.red;
+      final tunLineColor = tun ? null : Palette.red;
       final edges = <GraphEdge>[
         GraphEdge(
           tunBranch,
@@ -266,24 +290,22 @@ class _RouteGraphState extends State<RouteGraph> {
           arrow: false,
           color: tunLineColor,
         ),
-        for (final id in [_localId, ...inbounds.map((item) => item.coreName)])
+        GraphEdge(
+          screen(point(_systemId) + Offset(_inputWidth, height * 1.5 + 4)),
+          screen(connector),
+          true,
+          arrow: false,
+        ),
+        for (final id in inbounds.map((item) => item.coreName))
           GraphEdge(
             screen(port(id, outgoing: true)),
             screen(connector),
             true,
             arrow: false,
           ),
-        GraphEdge(
-          screen(point(_systemId) + Offset(_inputWidth / 2, height)),
-          screen(point(_localId) + const Offset(_inputWidth / 2, 0)),
-          system,
-          axis: Axis.vertical,
-          color: system ? Palette.routeLine : Palette.red,
-        ),
         GraphEdge(tunBranch, screen(port(dnsRuleId)), tun, color: tunLineColor),
       ];
       final routes = {
-        localNetworkId: (target: RouteTarget.direct, enabled: true),
         for (final rule in rules)
           rule.id: (target: rule.target, enabled: rule.enabled),
         fallbackId: (target: widget.routing.fallback, enabled: true),
@@ -332,14 +354,16 @@ class _RouteGraphState extends State<RouteGraph> {
           return const SizedBox.shrink();
         }
         return Positioned(
-          key: ValueKey(id),
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height,
-          child: FittedBox(
-            fit: BoxFit.fill,
-            child: SizedBox.fromSize(size: size, child: child),
+          key: ValueKey(('position', id)),
+          left: 0,
+          top: 0,
+          width: size.width,
+          height: size.height,
+          child: Transform(
+            transform: Matrix4.identity()
+              ..translateByDouble(rect.left, rect.top, 0, 1)
+              ..scaleByDouble(zoom, zoom, 1, 1),
+            child: RepaintBoundary(key: ValueKey(id), child: child),
           ),
         );
       }
@@ -362,10 +386,8 @@ class _RouteGraphState extends State<RouteGraph> {
         return Positioned.fromRect(
           rect: rect,
           child: Material(
-            color: Palette.surface,
-            shape: const CircleBorder(
-              side: BorderSide(color: Palette.controlBorder),
-            ),
+            color: colors.surfaceContainer,
+            shape: CircleBorder(side: BorderSide(color: colors.outline)),
             clipBehavior: Clip.antiAlias,
             child: IconButton(
               tooltip: label,
@@ -439,7 +461,7 @@ class _RouteGraphState extends State<RouteGraph> {
                   child: Icon(
                     Icons.drag_indicator_rounded,
                     size: 20,
-                    color: moving ? Palette.accent : Palette.muted,
+                    color: moving ? accent : colors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -499,15 +521,19 @@ class _RouteGraphState extends State<RouteGraph> {
                 : isBlock
                 ? Icons.block_rounded
                 : Icons.north_east_rounded,
-            title: outputTitle(target),
+            title: target.isVpn
+                ? outputTitle(target)
+                : isBlock
+                ? uiText(context, 'Блок выход', 'Block')
+                : uiText(context, 'Прямой выход', 'Direct'),
             subtitle: state,
             color: target.isVpn
-                ? Palette.accent
+                ? accent
                 : isBlock
                 ? Palette.red
                 : Palette.green,
             tint: target.isVpn
-                ? Palette.accentWash
+                ? colors.primaryContainer
                 : isBlock
                 ? Palette.redWash
                 : Palette.greenWash,
@@ -589,37 +615,49 @@ class _RouteGraphState extends State<RouteGraph> {
                       behavior: HitTestBehavior.opaque,
                       onPanStart: (_) => setState(() {
                         panning = true;
-                        offset = camera;
-                        scale = zoom;
+                        view.offset = camera - center;
+                        view.scale = zoom;
                       }),
                       onPanUpdate: (event) => setState(() {
-                        offset = offset! + event.delta;
+                        view.offset = view.offset! + event.delta;
                         if (connecting != null && cursor != null) {
                           cursor = cursor! + event.delta;
                         }
                       }),
                       onPanEnd: (_) => setState(() => panning = false),
                       onPanCancel: () => setState(() => panning = false),
-                      child: DecoratedBox(
-                        decoration: const BoxDecoration(
-                          gradient: RadialGradient(
-                            center: Alignment(0, -.2),
-                            radius: .8,
-                            colors: [Palette.canvasCenter, Palette.canvas],
+                      child: ColoredBox(
+                        color: colors.surface,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _GridPaint(
+                              camera,
+                              zoom,
+                              grid,
+                              Color.alphaBlend(
+                                colors.onSurface.withValues(alpha: .18),
+                                colors.surface,
+                              ),
+                              widget.canvasPattern,
+                            ),
                           ),
                         ),
-                        child: CustomPaint(painter: GridPaint(camera, zoom)),
                       ),
                     ),
                   ),
                 ),
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: GraphPaint(
-                        edges,
-                        junction: screen(connector),
-                        zoom: zoom,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: GraphPaint(
+                          edges,
+                          junction: screen(connector),
+                          zoom: zoom,
+                          accent: accent,
+                          canvasColor: colors.surface,
+                          dashPaths: dashPaths,
+                        ),
                       ),
                     ),
                   ),
@@ -627,27 +665,31 @@ class _RouteGraphState extends State<RouteGraph> {
                 input(
                   _tunId,
                   Icons.shield_outlined,
-                  'Клиент TUN',
-                  widget.routing.tun ? 'Сетевой адаптер' : 'Выключен',
+                  uiText(context, 'Клиент TUN', 'TUN client'),
+                  widget.routing.tun
+                      ? uiText(context, 'Сетевой адаптер', 'Network adapter')
+                      : uiText(context, 'Выключен', 'Off'),
                   widget.routing.tun,
                   widget.onTunToggle,
-                  details: _TunDnsDetails(height: height + 4, enabled: tun),
+                  details: _InputDetails(height: height + 4, enabled: tun),
                 ),
                 input(
                   _systemId,
                   Icons.language_rounded,
-                  'Системный прокси',
-                  widget.routing.systemProxy ? 'Прокси Windows' : 'Выключен',
+                  uiText(context, 'Системный прокси', 'System proxy'),
+                  widget.routing.systemProxy
+                      ? uiText(context, 'Прокси Windows', 'Windows proxy')
+                      : uiText(context, 'Выключен', 'Off'),
                   widget.routing.systemProxy,
                   widget.onSystemProxyToggle,
-                ),
-                input(
-                  _localId,
-                  Icons.lan_outlined,
-                  'Локальный порт',
-                  '127.0.0.1:${widget.routing.port}',
-                  true,
-                  widget.onInputs,
+                  details: _InputDetails(
+                    height: height + 4,
+                    enabled: true,
+                    icon: Icons.lan_outlined,
+                    title: uiText(context, 'Порт прокси', 'Proxy port'),
+                    subtitle: '127.0.0.1:${widget.routing.port}',
+                    onTap: widget.onInputs,
+                  ),
                 ),
                 for (final inbound in inbounds)
                   input(
@@ -671,11 +713,31 @@ class _RouteGraphState extends State<RouteGraph> {
                   GraphNode(
                     height: height,
                     icon: Icons.dns_outlined,
-                    title: RuleKind.dns.label,
-                    subtitle: tun ? 'TCP и UDP · порт 53' : 'TUN отключен',
+                    title: uiText(context, 'DNS-запросы', 'DNS queries'),
+                    subtitle: tun
+                        ? !dnsActive
+                              ? uiText(
+                                  context,
+                                  'Запросы блокируются',
+                                  'Queries blocked',
+                                )
+                              : dnsTarget.isVpn
+                              ? widget.routing.usesFakeDns
+                                    ? 'Fake IP'
+                                    : uiText(
+                                        context,
+                                        'Через прокси · реальные IP',
+                                        'Via proxy · real IPs',
+                                      )
+                              : uiText(
+                                  context,
+                                  'Напрямую · реальные IP',
+                                  'Direct · real IPs',
+                                )
+                        : uiText(context, 'TUN отключен', 'TUN is off'),
                     selected: connecting == dnsRuleId,
-                    color: tun ? Palette.green : Palette.red,
-                    tint: tun ? Palette.greenWash : Palette.redWash,
+                    color: dnsActive ? Palette.green : Palette.red,
+                    tint: dnsActive ? Palette.greenWash : Palette.redWash,
                     status: true,
                     onTap: () => selectRule(dnsRuleId),
                     action: IconButton(
@@ -684,17 +746,6 @@ class _RouteGraphState extends State<RouteGraph> {
                       icon: const Icon(Icons.settings_outlined, size: 17),
                       onPressed: widget.onDnsSettings,
                     ),
-                  ),
-                ),
-                node(
-                  localNetworkId,
-                  GraphNode(
-                    height: height,
-                    icon: Icons.lan_outlined,
-                    title: 'Локальная сеть',
-                    subtitle: 'Локальные IPv4 и IPv6',
-                    color: Palette.green,
-                    tint: Palette.greenWash,
                   ),
                 ),
                 for (final rule in widget.routing.rules)
@@ -717,8 +768,10 @@ class _RouteGraphState extends State<RouteGraph> {
                         subtitle: widget.routing.ruleSubtitle(rule),
                         selected:
                             connecting == rule.id || ruleDrag?.id == rule.id,
-                        color: rule.enabled ? Palette.accent : Palette.muted,
-                        tint: rule.enabled ? Palette.accentWash : Palette.hover,
+                        color: rule.enabled ? accent : colors.onSurfaceVariant,
+                        tint: rule.enabled
+                            ? colors.primaryContainer
+                            : colors.surfaceContainerHighest,
                         onTap: () => selectRule(rule.id),
                         action: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -742,17 +795,23 @@ class _RouteGraphState extends State<RouteGraph> {
                   GraphNode(
                     height: height,
                     icon: Icons.alt_route_rounded,
-                    title: 'Весь трафик',
-                    subtitle: rules.isEmpty ? 'MATCH' : 'Остальные соединения',
+                    title: uiText(context, 'Весь трафик', 'All traffic'),
+                    subtitle: rules.isEmpty
+                        ? 'MATCH'
+                        : uiText(
+                            context,
+                            'Остальные соединения',
+                            'Remaining connections',
+                          ),
                     selected: connecting == fallbackId,
-                    color: Palette.accent,
-                    tint: Palette.accentWash,
+                    color: accent,
+                    tint: colors.primaryContainer,
                     onTap: () => selectRule(fallbackId),
                   ),
                 ),
                 for (final target in outputs) output(target),
                 addButton(
-                  inbounds.lastOrNull?.coreName ?? _localId,
+                  inbounds.lastOrNull?.coreName ?? _systemId,
                   'Добавить вход',
                   widget.onAddInbound,
                 ),
@@ -766,10 +825,10 @@ class _RouteGraphState extends State<RouteGraph> {
                   start: 13,
                   bottom: 12,
                   child: Material(
-                    color: Palette.surface,
+                    color: colors.surfaceContainer,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(11),
-                      side: const BorderSide(color: Palette.border),
+                      side: BorderSide(color: colors.outlineVariant),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -844,18 +903,21 @@ class GraphNode extends StatelessWidget {
     message: '$title · $subtitle',
     child: Material(
       color: selected
-          ? Palette.accentWash
+          ? Theme.of(context).colorScheme.primaryContainer
           : status
-          ? Color.alphaBlend(tint.withValues(alpha: .28), Palette.raised)
-          : Palette.raised,
+          ? Color.alphaBlend(
+              tint.withValues(alpha: .20),
+              Theme.of(context).colorScheme.surfaceContainerHigh,
+            )
+          : Theme.of(context).colorScheme.surfaceContainerHigh,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(11),
         side: BorderSide(
           color: selected || acceptsLink
-              ? Palette.accent
+              ? Theme.of(context).colorScheme.primary
               : status
               ? color.withValues(alpha: .53)
-              : Palette.border,
+              : Theme.of(context).colorScheme.outlineVariant,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -924,7 +986,14 @@ class GraphNode extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: caption.copyWith(
                                     fontSize: 12,
-                                    color: status ? color : null,
+                                    color:
+                                        status &&
+                                            Theme.of(context).brightness ==
+                                                Brightness.dark
+                                        ? color
+                                        : Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
                                   ),
                                 ),
                               ],
@@ -946,56 +1015,73 @@ class GraphNode extends StatelessWidget {
   );
 }
 
-class _TunDnsDetails extends StatelessWidget {
-  const _TunDnsDetails({required this.height, required this.enabled});
+class _InputDetails extends StatelessWidget {
+  const _InputDetails({
+    required this.height,
+    required this.enabled,
+    this.icon = Icons.shield_moon_outlined,
+    this.title = 'Перехват DNS',
+    this.subtitle,
+    this.onTap,
+  });
 
   final double height;
   final bool enabled;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: height,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(
-        children: [
-          const Divider(height: 1),
-          Expanded(
-            child: Row(
-              children: [
-                Icon(
-                  Icons.shield_moon_outlined,
-                  size: 18,
-                  color: enabled ? Palette.green : Palette.red,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Перехват DNS',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        enabled ? 'Захватывает DNS-запросы' : 'Выключен',
-                        style: caption.copyWith(fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Column(
+          children: [
+            const Divider(height: 1),
+            Expanded(
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: enabled ? Palette.green : Palette.red,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          subtitle ??
+                              (enabled
+                                  ? 'Захватывает DNS-запросы'
+                                  : 'Выключен'),
+                          style: caption.copyWith(fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -1017,36 +1103,133 @@ class GraphEdge {
   final Color? color;
 }
 
-class GridPaint extends CustomPainter {
-  const GridPaint(this.origin, this.zoom);
+class _GridDots {
+  Size? size;
+  double? spacing;
+  Float32List points = Float32List(0);
+
+  Float32List forViewport(Size viewport, double step) {
+    if (viewport == size && step == spacing) return points;
+    size = viewport;
+    spacing = step;
+    final columns = (viewport.width / step).ceil();
+    final rows = (viewport.height / step).ceil();
+    points = Float32List(columns * rows * 2);
+    var index = 0;
+    for (var x = 0; x < columns; x++) {
+      for (var y = 0; y < rows; y++) {
+        points[index++] = x * step;
+        points[index++] = y * step;
+      }
+    }
+    return points;
+  }
+}
+
+class _GridPaint extends CustomPainter {
+  const _GridPaint(
+    this.origin,
+    this.zoom,
+    this._grid,
+    this.color,
+    this.pattern,
+  );
   final Offset origin;
   final double zoom;
+  final _GridDots _grid;
+  final Color color;
+  final CanvasPattern pattern;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (pattern == CanvasPattern.plain) return;
     final spacing = (zoom * 21).clamp(14.0, 62.0);
-    final dot = Paint()..color = Palette.dots;
-    for (var x = origin.dx % spacing; x < size.width; x += spacing) {
-      for (var y = origin.dy % spacing; y < size.height; y += spacing) {
-        canvas.drawCircle(Offset(x, y), .72, dot);
+    final paint = Paint()..color = color;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    if (pattern == CanvasPattern.dots) {
+      paint
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 1.44;
+      canvas.translate(origin.dx % spacing, origin.dy % spacing);
+      canvas.drawRawPoints(
+        PointMode.points,
+        _grid.forViewport(size, spacing),
+        paint,
+      );
+    } else {
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .65;
+      final path = Path();
+      if (pattern == CanvasPattern.grid) {
+        for (var x = origin.dx % spacing; x < size.width; x += spacing) {
+          path.moveTo(x, 0);
+          path.lineTo(x, size.height);
+        }
+        for (var y = origin.dy % spacing; y < size.height; y += spacing) {
+          path.moveTo(0, y);
+          path.lineTo(size.width, y);
+        }
+      } else {
+        for (
+          var x = (origin.dx - origin.dy) % spacing - size.height;
+          x < size.width;
+          x += spacing
+        ) {
+          path.moveTo(x, 0);
+          path.lineTo(x + size.height, size.height);
+        }
       }
+      canvas.drawPath(path, paint);
     }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant GridPaint old) =>
-      old.origin != origin || old.zoom != zoom;
+  bool shouldRepaint(covariant _GridPaint old) =>
+      old.origin != origin ||
+      old.zoom != zoom ||
+      old.color != color ||
+      old.pattern != pattern;
 }
 
 class GraphPaint extends CustomPainter {
-  const GraphPaint(this.edges, {required this.junction, required this.zoom});
+  const GraphPaint(
+    this.edges, {
+    required this.junction,
+    required this.zoom,
+    this.accent = Palette.accent,
+    this.canvasColor = Palette.canvas,
+    this.dashPaths,
+  });
   final List<GraphEdge> edges;
   final Offset junction;
   final double zoom;
+  final Color accent;
+  final Color canvasColor;
+  final Map<(int, int, double, bool, bool), Path>? dashPaths;
+
+  Color get lineColor => Color.lerp(canvasColor, accent, .84)!;
+
+  Path dashed(Path relative) {
+    final path = Path();
+    final metric = relative.computeMetrics().firstOrNull;
+    if (metric == null) return path;
+    for (var end = metric.length; end > 0; end -= 11 * zoom) {
+      path.addPath(
+        metric.extractPath(math.max(0, end - 6 * zoom), end),
+        Offset.zero,
+      );
+    }
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final viewport = Offset.zero & size;
+    final activeLine = lineColor;
+    final inactiveLine = Color.lerp(canvasColor, accent, .48)!;
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -1056,10 +1239,10 @@ class GraphPaint extends CustomPainter {
       paint.color =
           edge.color ??
           (edge.live
-              ? Palette.accent
+              ? accent
               : edge.enabled
-              ? Palette.routeLine
-              : Palette.inactiveRouteLine);
+              ? activeLine
+              : inactiveLine);
       final delta = edge.end - edge.start;
       final vertical =
           edge.axis == Axis.vertical ||
@@ -1083,14 +1266,19 @@ class GraphPaint extends CustomPainter {
       if (edge.enabled) {
         canvas.drawPath(path, paint);
       } else {
-        final metric = path.computeMetrics().firstOrNull;
-        if (metric == null) continue;
-        for (var end = metric.length; end > 0; end -= 11 * zoom) {
-          canvas.drawPath(
-            metric.extractPath(math.max(0, end - 6 * zoom), end),
-            paint,
-          );
-        }
+        final key = (
+          (delta.dx * 1024).round(),
+          (delta.dy * 1024).round(),
+          zoom,
+          vertical,
+          edge.arrow,
+        );
+        Path create() => dashed(path.shift(-edge.start));
+        final cached = dashPaths?.putIfAbsent(key, create) ?? create();
+        canvas.save();
+        canvas.translate(edge.start.dx, edge.start.dy);
+        canvas.drawPath(cached, paint);
+        canvas.restore();
       }
       if (arrowScale > 0) {
         final middle = tip - direction * (8 * arrowScale);
@@ -1104,11 +1292,15 @@ class GraphPaint extends CustomPainter {
         canvas.drawPath(arrow, paint);
       }
     }
-    canvas.drawCircle(junction, 4.8 * zoom, Paint()..color = Palette.canvas);
-    canvas.drawCircle(junction, 2.9 * zoom, Paint()..color = Palette.routeLine);
+    canvas.drawCircle(junction, 4.8 * zoom, Paint()..color = canvasColor);
+    canvas.drawCircle(junction, 2.9 * zoom, Paint()..color = activeLine);
   }
 
   @override
   bool shouldRepaint(covariant GraphPaint old) =>
-      old.edges != edges || old.junction != junction || old.zoom != zoom;
+      old.edges != edges ||
+      old.junction != junction ||
+      old.zoom != zoom ||
+      old.accent != accent ||
+      old.canvasColor != canvasColor;
 }

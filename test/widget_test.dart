@@ -2,24 +2,250 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/liquid_glass.dart' as prism;
+import 'package:vrout/app_preferences.dart';
 import 'package:vrout/configurations.dart';
+import 'package:vrout/core_options.dart';
 import 'package:vrout/editor.dart';
 
 import 'package:vrout/graph.dart';
+import 'package:vrout/glass_surface.dart';
+import 'package:vrout/glass_select.dart';
 import 'package:vrout/local_rules.dart';
 import 'package:vrout/main.dart';
 import 'package:vrout/outputs.dart';
 import 'package:vrout/pages.dart';
 import 'package:vrout/routing.dart';
+import 'package:vrout/stats_page.dart';
 import 'package:vrout/subscription_metadata.dart';
 import 'package:vrout/theme.dart';
+import 'package:vrout/theme_settings.dart';
+import 'package:vrout/vrout_dialog.dart';
 import 'package:vrout/windows_network.dart';
 import 'package:vrout/window_chrome.dart';
 
 void main() {
+  testWidgets('keeps graph zoom and pan after returning from statistics', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(Vrout(initial: Routing.initial()));
+    await tester.pumpAndSettle();
+
+    final reset = find.byTooltip('Показать всю схему');
+    final rule = find.text('Весь трафик');
+    final fittedPosition = tester.getCenter(rule);
+    await tester.tap(find.byTooltip('Уменьшить масштаб'));
+    await tester.pumpAndSettle();
+    final graph = tester.getRect(find.byType(RouteGraph));
+    await tester.dragFrom(
+      graph.topLeft + const Offset(16, 20),
+      const Offset(45, 37),
+    );
+    await tester.pumpAndSettle();
+    final position = tester.getCenter(rule);
+    final zoom = tester
+        .widget<Text>(find.descendant(of: reset, matching: find.byType(Text)))
+        .data;
+    expect(position, isNot(fittedPosition));
+
+    await tester.tap(find.text('Статистика'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RouteGraph), findsNothing);
+    await tester.tap(find.text('Панель'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(rule), position);
+    expect(find.text(zoom!), findsOneWidget);
+
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(rule), fittedPosition);
+  });
+
+  testWidgets(
+    'uses a dark theme and applies glass settings in a translated workspace',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1240, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        Vrout(
+          initial: Routing.initial(),
+          preferences: const AppPreferences(language: AppLanguage.japanese),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ツール'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('テーマ'));
+      await tester.pumpAndSettle();
+      expect(find.text('テーマモード'), findsNothing);
+      final theme = Theme.of(tester.element(find.text('色')));
+      expect(theme.brightness, Brightness.dark);
+      expect(theme.scaffoldBackgroundColor, Colors.black);
+      final glass = find.text('最大');
+      await tester.ensureVisible(glass);
+      await tester.pumpAndSettle();
+      await tester.tap(glass);
+      await tester.pumpAndSettle();
+      expect(
+        GlassAppearance.of(tester.element(glass)).level,
+        GlassLevel.maximum.index,
+      );
+      expect(find.byType(BackdropFilter), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'switches language and opens the core settings from the proxy port',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1240, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(Vrout(initial: Routing.initial()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Порт прокси'));
+      await tester.pumpAndSettle();
+      expect(find.text('Порт системного прокси'), findsOneWidget);
+      expect(find.text('Тайм-аут пинга'), findsNothing);
+      await tester.tap(find.text('Перехват DNS'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Резолвить через прокси'));
+      await tester.pumpAndSettle();
+      expect(find.text('Фильтр Fake-IP'), findsNothing);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Язык'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('English'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('Language'), findsOneWidget);
+      await tester.tap(find.text('Dashboard'));
+      await tester.pumpAndSettle();
+      expect(find.text('System proxy'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Keyboard shortcuts'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'applies a quick preset and keeps dark backgrounds with custom appearance',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1240, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final routing = Routing.initial().copyWith(
+        rulePresets: const [
+          RulePreset('fixture', 'Test rule', ['192.0.2.1'], [], []),
+        ],
+        profiles: const [
+          Subscription('provider', 'Provider', '', '', [
+            VpnNode('Test server', 'VLESS'),
+          ], metadata: SubscriptionMetadata(usedBytes: 25, totalBytes: 100)),
+        ],
+      );
+      await tester.pumpWidget(Vrout(initial: routing));
+      await tester.tap(find.byTooltip('Быстрый пресет'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Сервер VPN'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Provider · Test server').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Применить пресет'));
+      await tester.pumpAndSettle();
+      final graph = tester.widget<RouteGraph>(find.byType(RouteGraph));
+      expect(graph.routing.tun, isTrue);
+      expect(graph.routing.fallback.node, 'Test server');
+      expect(graph.routing.dns.target.key, graph.routing.fallback.key);
+      await tester.tap(find.text('Инструменты'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Тема'));
+      await tester.pumpAndSettle();
+      final swatch = find.byTooltip('Аметист');
+      await tester.ensureVisible(swatch);
+      await tester.tap(swatch);
+      await tester.pumpAndSettle();
+      final theme = Theme.of(tester.element(find.text('Цвета')));
+      expect(theme.colorScheme.primary, AccentChoice.amethyst.color);
+      expect(theme.scaffoldBackgroundColor, Colors.black);
+      expect(theme.colorScheme.surfaceContainer, const Color(0xFF191919));
+      final grid = find.text('Клеточки');
+      await tester.ensureVisible(grid);
+      await tester.tap(grid);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Панель'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<RouteGraph>(find.byType(RouteGraph)).canvasPattern,
+        CanvasPattern.grid,
+      );
+      final paint =
+          tester
+                  .widget<CustomPaint>(
+                    find.byWidgetPredicate(
+                      (widget) =>
+                          widget is CustomPaint && widget.painter is GraphPaint,
+                    ),
+                  )
+                  .painter!
+              as GraphPaint;
+      expect(
+        paint.lineColor,
+        Color.lerp(Colors.black, theme.colorScheme.primary, .84),
+      );
+      await tester.tap(find.text('Статистика'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widgetList<TrafficCard>(find.byType(TrafficCard)).last.color,
+        theme.colorScheme.primary,
+      );
+      expect(
+        tester.widgetList<MemoryLabel>(find.byType(MemoryLabel)).first.color,
+        theme.colorScheme.primary,
+      );
+      await tester.tap(find.text('Профили'));
+      await tester.pumpAndSettle();
+      final traffic = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(traffic.color, theme.colorScheme.primary);
+      expect(traffic.backgroundColor, theme.colorScheme.primaryContainer);
+      await tester.tap(find.text('Свои правила'));
+      await tester.pumpAndSettle();
+      final tile = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(IconTile),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(
+        (tile.decoration! as BoxDecoration).color,
+        theme.colorScheme.primaryContainer,
+      );
+      await tester.tap(find.text('Инструменты'));
+      await tester.pumpAndSettle();
+      for (final row in find.byType(SettingsRow).evaluate()) {
+        expect(
+          (row.renderObject! as RenderBox).size.height,
+          SettingsRow.height,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('recovers metadata from old profiles and persists provider values', () {
     final old = {
       'id': 'old',
@@ -135,7 +361,7 @@ void main() {
     );
     final positions = scenePositions(routing);
     final inputCenter =
-        (positions['input-tun']!.y + positions['input-local']!.y + 64) / 2;
+        (positions['input-tun']!.y + positions['input-system']!.y + 132) / 2;
     final ruleCenter =
         (positions[dnsRuleId]!.y + positions[fallbackId]!.y + 64) / 2;
     final outputCenter =
@@ -262,8 +488,17 @@ void main() {
     );
     final menu = find.byKey(const ValueKey('configuration-menu'));
     final graph = find.byType(RouteGraph);
+    final trigger = find.ancestor(
+      of: menu,
+      matching: find.byType(LiquidGlassLens),
+    );
+    expect(
+      tester.widget<LiquidGlassLens>(trigger).solidColor,
+      Theme.of(tester.element(menu)).colorScheme.surfaceContainer,
+    );
     await tester.tap(menu);
     await tester.pumpAndSettle();
+    expect(tester.widget<LiquidGlassLens>(trigger).solidColor, isNull);
     await tester.tap(find.text('Новая конфигурация'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Поездки');
@@ -283,9 +518,9 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final initial = Routing.initial().copyWith(tun: true);
-    final configurations = RoutingConfigurations.initial(
-      initial,
-    ).add('Поездки').select('default');
+    final configurations = RoutingConfigurations.initial(initial)
+        .add('Поездки')
+        .select('default');
     await tester.pumpWidget(
       Vrout(initial: initial, configurations: configurations),
     );
@@ -294,9 +529,11 @@ void main() {
       await tester.tap(menu);
       await tester.pumpAndSettle();
       expect(find.text('Новая конфигурация'), findsOneWidget);
+      expect(find.byType(LiquidGlassLens), findsNWidgets(2));
       expect(find.text('Переименовать'), findsNothing);
       await tester.tap(find.byTooltip('Действия · $name'));
       await tester.pumpAndSettle();
+      expect(find.byType(LiquidGlassLens), findsNWidgets(3));
     }
 
     await openActions('Поездки');
@@ -343,12 +580,14 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 480));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final layout = RoutingConfigurations.initial(
-      Routing.initial(),
-    ).rename('Конфигурация с длинным названием для поездок и дома');
+    final layout = RoutingConfigurations.initial(Routing.initial())
+        .rename('Конфигурация с длинным названием для поездок и дома');
     await tester.pumpWidget(
       MaterialApp(
         theme: vroutTheme(),
+        locale: const Locale('ru'),
+        supportedLocales: const [Locale('ru')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: Directionality(
@@ -450,7 +689,7 @@ void main() {
         (widget) =>
             widget is DecoratedBox &&
             widget.decoration is BoxDecoration &&
-            (widget.decoration as BoxDecoration).color == Palette.canvas,
+            (widget.decoration as BoxDecoration).color == Colors.black,
       ),
     );
     expect(frame, findsOneWidget);
@@ -463,41 +702,39 @@ void main() {
     expect(graph, findsNothing);
   });
 
-  testWidgets(
-    'custom caption spans the window and sends control commands',
-    (tester) async {
-      const channel = MethodChannel('vrout/window');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final commands = <String>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'isMaximized') return true;
-        commands.add(call.method);
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await tester.binding.setSurfaceSize(const Size(1440, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(Vrout(initial: Routing.initial()));
-      await tester.pumpAndSettle();
-      final title = find.descendant(
-        of: find.byType(WindowChrome),
-        matching: find.text('VROUT'),
-      );
-      expect(tester.getTopLeft(title).dx, 14);
-      expect(tester.getCenter(find.byTooltip('Закрыть окно')).dx, 1420);
-      for (final label in [
-        'Свернуть окно',
-        'Восстановить окно',
-        'Закрыть окно',
-      ]) {
-        await tester.tap(find.byTooltip(label));
-        await tester.pump();
-      }
-      expect(commands, ['minimize', 'maximize', 'close']);
-    },
-    skip: !Platform.isWindows,
-  );
+  testWidgets('custom caption spans the window and sends control commands', (
+    tester,
+  ) async {
+    const channel = MethodChannel('vrout/window');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final commands = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'isMaximized') return true;
+      commands.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(Vrout(initial: Routing.initial()));
+    await tester.pumpAndSettle();
+    final title = find.descendant(
+      of: find.byType(WindowChrome),
+      matching: find.text('VROUT'),
+    );
+    expect(tester.getTopLeft(title).dx, 14);
+    expect(tester.getCenter(find.byTooltip('Закрыть окно')).dx, 1420);
+    for (final label in [
+      'Свернуть окно',
+      'Восстановить окно',
+      'Закрыть окно',
+    ]) {
+      await tester.tap(find.byTooltip(label));
+      await tester.pump();
+    }
+    expect(commands, ['minimize', 'maximize', 'close']);
+  }, skip: !Platform.isWindows);
 
   testWidgets(
     'subscription form sends the selected User-Agent and HWID setting',
@@ -523,12 +760,16 @@ void main() {
       await tester.tap(find.text('Открыть'));
       await tester.pumpAndSettle();
       final fields = find.byType(TextFormField);
-      final checkbox = find.byType(CheckboxListTile);
-      expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
-      await tester.enterText(fields.at(1), 'https://example.org/config');
+      final hwidSwitch = find.byType(SwitchListTile);
+      expect(
+        tester.widget<TextFormField>(fields.at(2)).controller?.text,
+        'vrout',
+      );
+      expect(tester.widget<SwitchListTile>(hwidSwitch).value, isFalse);
+      await tester.enterText(fields.first, 'https://example.org/config');
       await tester.enterText(fields.at(2), 'Fixture/1.0');
-      await tester.ensureVisible(checkbox);
-      await tester.tap(checkbox);
+      await tester.ensureVisible(hwidSwitch);
+      await tester.tap(hwidSwitch);
       await tester.tap(find.text('Импортировать'));
       await tester.pumpAndSettle();
       expect(details?.userAgent, 'Fixture/1.0');
@@ -553,9 +794,7 @@ void main() {
       'Клиент TUN',
       'Перехват DNS',
       'Системный прокси',
-      'Локальный порт',
-      'Локальная сеть',
-      'Локальные IPv4 и IPv6',
+      'Порт прокси',
       'Весь трафик',
       'DNS-запросы',
       'TUN отключен',
@@ -565,6 +804,8 @@ void main() {
       expect(find.text(name), findsOneWidget);
     }
     for (final removed in [
+      'Локальная сеть',
+      'Локальные IPv4 и IPv6',
       'Источник',
       'Назначения',
       'Конструктор маршрутов',
@@ -583,22 +824,16 @@ void main() {
                 .painter
             as GraphPaint;
     final painter = readPainter();
-    expect(painter.edges, hasLength(9));
-    expect(
-      tester.getCenter(find.text('Локальная сеть')).dy,
-      greaterThan(tester.getCenter(find.text('DNS-запросы')).dy),
-    );
+    expect(painter.edges, hasLength(6));
     expect(
       painter.edges.where((edge) => edge.end == painter.junction),
       hasLength(2),
     );
-    final proxyArrow = painter.edges.singleWhere(
-      (edge) => edge.axis == Axis.vertical,
-    );
-    expect(proxyArrow.start.dx, proxyArrow.end.dx);
-    expect(proxyArrow.end.dy, greaterThan(proxyArrow.start.dy));
-    expect(proxyArrow.enabled, isFalse);
-    expect(proxyArrow.color, Palette.red);
+    final proxyArrow = painter.edges
+        .where((edge) => edge.end == painter.junction)
+        .last;
+    expect(proxyArrow.enabled, isTrue);
+    expect(painter.edges.where((edge) => edge.axis == Axis.vertical), isEmpty);
     expect(
       painter.edges.where((edge) => edge.arrow).length,
       painter.edges.where((edge) => edge.end != painter.junction).length,
@@ -621,12 +856,18 @@ void main() {
     expect(card('Клиент TUN').color, Palette.red);
     expect(card('Системный прокси').color, Palette.red);
     expect(card('DNS-запросы').color, Palette.red);
-    expect(card('Локальный порт').color, Palette.green);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('input-system')),
+        matching: find.text('Порт прокси'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Системный прокси'));
     await tester.tap(find.text('Клиент TUN'));
     await tester.pumpAndSettle();
     expect(find.text('TUN отключен'), findsNothing);
-    expect(readPainter().edges, hasLength(9));
+    expect(readPainter().edges, hasLength(6));
     final enabled = readPainter().edges.where(
       (edge) => (edge.start - tunPort).distance < .01,
     );
@@ -636,10 +877,8 @@ void main() {
     expect(card('Системный прокси').color, Palette.green);
     expect(card('DNS-запросы').color, Palette.green);
     expect(
-      readPainter().edges
-          .singleWhere((edge) => edge.axis == Axis.vertical)
-          .enabled,
-      isTrue,
+      readPainter().edges.where((edge) => edge.axis == Axis.vertical),
+      isEmpty,
     );
   });
 
@@ -796,7 +1035,14 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(Vrout(initial: Routing.initial()));
+    await tester.pumpWidget(
+      Vrout(
+        initial: Routing(
+          rules: [],
+          dns: const DnsSettings(mode: DnsMode.proxy),
+        ),
+      ),
+    );
     await tester.tap(find.byTooltip('Добавить правило'));
     await tester.pumpAndSettle();
     expect(find.textContaining('уже на схеме'), findsNothing);
@@ -829,10 +1075,17 @@ void main() {
     await tester.tap(find.text('Клиент TUN'));
     await tester.pumpAndSettle();
     expect(current().effectiveDnsTarget.key, RouteTarget.block.key);
+    await tester.tap(find.text('DNS-запросы'));
+    await tester.pump();
+    await tester.tap(find.text('Прямой выход'));
+    await tester.pumpAndSettle();
+    expect(current().effectiveDnsTarget.key, RouteTarget.direct.key);
+    expect(current().dns.mode, DnsMode.proxy);
+    expect(current().usesFakeDns, isFalse);
     await tester.tap(find.text('Клиент TUN'));
     await tester.pumpAndSettle();
     expect(current().effectiveDnsTarget.key, RouteTarget.direct.key);
-    expect(current().dns.target.key, RouteTarget.block.key);
+    expect(current().dns.target.key, RouteTarget.direct.key);
     expect(state.rules, isEmpty);
   });
 
@@ -884,17 +1137,38 @@ void main() {
     expect(tester.getCenter(find.text('Остановлено').first).dx, 720);
     await tester.tap(find.text('Инструменты'));
     await tester.pumpAndSettle();
-    expect(find.byType(SwitchListTile), findsNothing);
+    await tester.tap(find.text('О приложении'));
+    await tester.pumpAndSettle();
+    expect(find.text('Проверить обновление'), findsNWidgets(3));
+    expect(find.text('@VexusVpn3bot'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.byTooltip('Назад'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Общие'));
+    await tester.pumpAndSettle();
+    expect(find.text('Пинг'), findsOneWidget);
+    expect(find.text('Тайм-аут пинга'), findsOneWidget);
+    expect(find.text('Keepalive'), findsOneWidget);
+    final switches = tester.widgetList<Switch>(find.byType(Switch));
+    expect(switches.map((item) => item.value), [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 
   testWidgets(
-    'rule and DNS forms keep actions at narrow width and large text',
+    'modal forms keep actions available at narrow width and large RTL text',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 480));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       for (final editor in const [
         DnsEditor(initial: DnsSettings()),
         RulePresetEditor(initial: RulePreset('fixture', '', [], [], [])),
+        SubscriptionDialog(),
       ]) {
         await tester.pumpWidget(
           MaterialApp(
@@ -911,11 +1185,116 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text('Сохранить').hitTestable(), findsOneWidget);
+        expect(find.byType(VroutDialog), findsOneWidget);
+        expect(
+          find
+              .text(
+                editor is SubscriptionDialog ? 'Импортировать' : 'Сохранить',
+              )
+              .hitTestable(),
+          findsOneWidget,
+        );
         expect(find.text('Отмена').hitTestable(), findsOneWidget);
       }
     },
   );
+
+  testWidgets(
+    'a short glass picker can scroll and dismiss by its close button',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340, 255));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: vroutTheme(),
+          builder: (_, child) =>
+              prism.LiquidGlassHost(enabled: true, child: child!),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showVroutDialog<void>(
+                  context: context,
+                  builder: (context) => PickerDialog(
+                    title: 'Добавить правило',
+                    icon: Icons.rule_rounded,
+                    searchHint: 'Поиск по правилам',
+                    noResults: 'Правила не найдены',
+                    count: 16,
+                    onSearch: (_) {},
+                    itemBuilder: (_, index) =>
+                        ListTile(title: Text('Правило $index')),
+                  ),
+                ),
+                child: const Text('Открыть'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Открыть'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final dialog = find.byType(VroutDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.byType(LiquidGlassLens)),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Close dialog').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Close dialog'));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+    },
+  );
+
+  testWidgets('an anchored menu uses glass and updates the form selection', (
+    tester,
+  ) async {
+    String? value;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: vroutTheme(),
+        builder: (_, child) =>
+            prism.LiquidGlassHost(enabled: true, child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showVroutDialog<void>(
+                context: context,
+                builder: (_) => VroutDialog(
+                  title: const Text('Rule'),
+                  content: GlassSelect<String>(
+                    initialValue: 'First',
+                    items: const [
+                      DropdownMenuItem(value: 'First', child: Text('First')),
+                      DropdownMenuItem(value: 'Second', child: Text('Second')),
+                    ],
+                    onChanged: (next) => value = next,
+                  ),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiquidGlassLens), findsOneWidget);
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiquidGlassLens), findsNWidgets(2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiquidGlassLens), findsOneWidget);
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Second'));
+    await tester.pumpAndSettle();
+    expect(value, 'Second');
+    expect(find.byType(LiquidGlassLens), findsOneWidget);
+    expect(find.text('Second'), findsOneWidget);
+  });
 
   testWidgets('offers an elevated relaunch when TUN is blocked', (
     tester,
@@ -959,7 +1338,7 @@ void main() {
           child: Vrout(initial: Routing.initial()),
         ),
       );
-      await tester.tap(find.byTooltip('Статистика'));
+      await tester.tap(find.text('Статистика'));
       await tester.pumpAndSettle();
       expect(find.text('Отдача'), findsWidgets);
       expect(find.text('Загрузка'), findsWidgets);
