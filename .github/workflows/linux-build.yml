@@ -51,7 +51,7 @@ jobs:
           build/core/mihomo-bin -v
       - name: Build and verify Flutter desktop client
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter analyze --no-pub lib test
           VROUT_TEST_MIHOMO="$PWD/build/core/mihomo-bin" \
             flutter test --no-pub test/mihomo_test.dart test/subscription_xhttp_test.dart
