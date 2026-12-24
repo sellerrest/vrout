@@ -26,18 +26,7 @@
  
  const (
  	defaultHistoriesNum = 10
-@@ -167,6 +179,10 @@
- 	var satisfied bool
- 
- 	defer func() {
-+		if UrlTestHook != nil {
-+			UrlTestHook(url, p.Name(), t, ctx.Err() != nil)
-+		}
-+
- 		alive := err == nil
- 		record := C.DelayHistory{Time: time.Now()}
- 		if alive {
-@@ -200,6 +216,16 @@
+@@ -200,6 +212,16 @@
  	}()
  
  	unifiedDelay := UnifiedDelay.Load()
@@ -54,7 +43,7 @@
  
  	addr, err := urlToMetadata(url)
  	if err != nil {
-@@ -215,7 +241,12 @@
+@@ -215,7 +237,12 @@
  		_ = instance.Close()
  	}()
  
@@ -68,7 +57,7 @@
  	if err != nil {
  		return
  	}
-@@ -254,6 +285,9 @@
+@@ -254,6 +281,9 @@
  		return
  	}
  
