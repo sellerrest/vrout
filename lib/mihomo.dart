@@ -26,7 +26,6 @@ String _dataPath() {
   final home = environment['HOME'];
   final base = switch (Platform.operatingSystem) {
     'windows' => environment['LOCALAPPDATA'],
-    'macos' when home != null => '$home/Library/Application Support',
     'linux' => switch (environment['XDG_DATA_HOME']) {
       final path? when path.startsWith('/') => path,
       _ when home != null => '$home/.local/share',

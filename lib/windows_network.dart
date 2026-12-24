@@ -23,10 +23,7 @@ class WindowsNetwork {
       await channel.invokeMethod<void>('openUrl', url);
       return;
     }
-    final result = await Process.run(
-      Platform.isMacOS ? '/usr/bin/open' : 'xdg-open',
-      [url],
-    );
+    final result = await Process.run('xdg-open', [url]);
     if (result.exitCode != 0) {
       throw PlatformException(
         code: 'openUrl',
