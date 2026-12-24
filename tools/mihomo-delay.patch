@@ -1,0 +1,116 @@
+--- a/adapter/adapter.go
++++ b/adapter/adapter.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"io"
+ 	"net"
+ 	"net/url"
+ 	"strings"
+@@ -21,6 +22,17 @@
+ )
+ 
+ var UnifiedDelay = atomic.NewBool(false)
++
++type delayOptions struct {
++	method    string
++	keepAlive bool
++}
++
++type delayOptionsKey struct{}
++
++func WithDelayOptions(ctx context.Context, method string, keepAlive bool) context.Context {
++	return context.WithValue(ctx, delayOptionsKey{}, delayOptions{method, keepAlive})
++}
+ 
+ const (
+ 	defaultHistoriesNum = 10
+@@ -167,6 +179,10 @@
+ 	var satisfied bool
+ 
+ 	defer func() {
++		if UrlTestHook != nil {
++			UrlTestHook(url, p.Name(), t, ctx.Err() != nil)
++		}
++
+ 		alive := err == nil
+ 		record := C.DelayHistory{Time: time.Now()}
+ 		if alive {
+@@ -200,6 +216,16 @@
+ 	}()
+ 
+ 	unifiedDelay := UnifiedDelay.Load()
++	method := http.MethodHead
++	if options, ok := ctx.Value(delayOptionsKey{}).(delayOptions); ok {
++		method = options.method
++		unifiedDelay = options.keepAlive
++	}
++	defer func() {
++		if err == nil && satisfied && t == 0 {
++			t = 1
++		}
++	}()
+ 
+ 	addr, err := urlToMetadata(url)
+ 	if err != nil {
+@@ -215,7 +241,12 @@
+ 		_ = instance.Close()
+ 	}()
+ 
+-	req, err := http.NewRequest(http.MethodHead, url, nil)
++	if method == "TCP" {
++		satisfied = true
++		return uint16(time.Since(start) / time.Millisecond), nil
++	}
++
++	req, err := http.NewRequest(method, url, nil)
+ 	if err != nil {
+ 		return
+ 	}
+@@ -254,6 +285,9 @@
+ 		return
+ 	}
+ 
++	if unifiedDelay {
++		_, _ = io.CopyN(io.Discard, resp.Body, 64*1024)
++	}
+ 	_ = resp.Body.Close()
+ 
+ 	if unifiedDelay {
+--- a/hub/route/proxies.go
++++ b/hub/route/proxies.go
+@@ -6,6 +6,7 @@
+ 	"strconv"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/adapter"
+ 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/profile/cachefile"
+@@ -106,7 +107,7 @@
+ func getProxyDelay(w http.ResponseWriter, r *http.Request) {
+ 	query := r.URL.Query()
+ 	url := query.Get("url")
+-	timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 16)
++	timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 32)
+ 	if err != nil {
+ 		render.Status(r, http.StatusBadRequest)
+ 		render.JSON(w, r, ErrBadRequest)
+@@ -125,6 +126,16 @@
+ 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))
+ 	defer cancel()
+ 
++	switch method := query.Get("method"); method {
++	case http.MethodGet, http.MethodHead, "TCP":
++		ctx = adapter.WithDelayOptions(ctx, method, query.Get("keepalive") == "true")
++		w.Header().Set("X-Vrout-Delay-Options", "1")
++	case "":
++	default:
++		render.Status(r, http.StatusBadRequest)
++		render.JSON(w, r, ErrBadRequest)
++		return
++	}
+ 	delay, err := proxy.URLTest(ctx, url, expectedStatus)
+ 	if ctx.Err() != nil {
+ 		render.Status(r, http.StatusGatewayTimeout)
