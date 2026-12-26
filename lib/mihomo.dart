@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'core_options.dart';
+import 'geobases.dart';
 import 'routing.dart';
 import 'local_rules.dart';
 import 'subscription_device.dart';
@@ -567,8 +568,9 @@ class Mihomo {
 
   static Future<Map<String, dynamic>> writeConfig(
     Routing routing,
-    Directory work,
-  ) async {
+    Directory work, {
+    GeoRepository? geobases,
+  }) async {
     final ports = {routing.port};
     for (final inbound in routing.inbounds) {
       if (inbound.port < 1 || inbound.port > 65535) {
@@ -694,7 +696,31 @@ class Mihomo {
       throw const MihomoException('Укажите хотя бы один основной DNS-сервер.');
     }
     final ruleProviders = <String, Object>{};
+    final geoRules = routing.rules
+        .where((rule) => rule.enabled && rule.kind == RuleKind.geo)
+        .map((rule) => rule.value)
+        .toSet();
+    final Map<String, ({GeoKind kind, String alias})> geo;
+    try {
+      geo = await (geobases ?? GeoRepository(dataPath)).writeSelected(
+        geoRules,
+        work,
+      );
+    } on FormatException catch (error) {
+      throw MihomoException(error.message);
+    }
     for (final rule in routing.rules.where((rule) => rule.enabled)) {
+      if (rule.kind == RuleKind.geo) {
+        final item = geo[rule.value]!;
+        final destination = await outbound(rule.target);
+        final match = '${item.kind.rule},${item.alias}';
+        final options = item.kind == GeoKind.geoip && !fakeIp
+            ? ',no-resolve'
+            : '';
+        rules.add('$match,$destination$options');
+        if (rule.target.isVpn) rules.add('$match,REJECT$options');
+        continue;
+      }
       if (rule.kind == RuleKind.ready) {
         final local = LocalRule.isLocal(rule.value);
         if (!rule.target.isAssigned || (!local && rule.entries.isEmpty)) {
@@ -770,6 +796,7 @@ class Mihomo {
 
     return {
       'mode': 'rule',
+      if (geo.isNotEmpty) 'geodata-mode': true,
       'find-process-mode': 'always',
       'mixed-port': routing.port,
       'bind-address': '127.0.0.1',

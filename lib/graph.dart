@@ -760,10 +760,17 @@ class _RouteGraphState extends State<RouteGraph> {
                       },
                       child: GraphNode(
                         height: height,
-                        icon: Icons.alt_route_rounded,
-                        image: rule.kind == RuleKind.ready
-                            ? widget.ruleIcons[rule.value]
-                            : null,
+                        icon: rule.kind == RuleKind.process
+                            ? Icons.desktop_windows_outlined
+                            : Icons.alt_route_rounded,
+                        image: switch (rule.kind) {
+                          RuleKind.ready => widget.ruleIcons[rule.value],
+                          RuleKind.process =>
+                            rule.icon ??
+                                widget
+                                    .ruleIcons['process:${rule.value.toLowerCase()}'],
+                          _ => null,
+                        },
                         title: widget.routing.ruleTitle(rule),
                         subtitle: widget.routing.ruleSubtitle(rule),
                         selected:

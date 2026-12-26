@@ -10,11 +10,11 @@ import 'package:vrout/app_preferences.dart';
 import 'package:vrout/configurations.dart';
 import 'package:vrout/core_options.dart';
 import 'package:vrout/editor.dart';
+import 'package:vrout/geobases.dart';
 
 import 'package:vrout/graph.dart';
 import 'package:vrout/glass_surface.dart';
 import 'package:vrout/glass_select.dart';
-import 'package:vrout/local_rules.dart';
 import 'package:vrout/main.dart';
 import 'package:vrout/outputs.dart';
 import 'package:vrout/pages.dart';
@@ -25,6 +25,7 @@ import 'package:vrout/theme.dart';
 import 'package:vrout/theme_settings.dart';
 import 'package:vrout/vrout_dialog.dart';
 import 'package:vrout/windows_network.dart';
+import 'package:vrout/windows_apps.dart';
 import 'package:vrout/window_chrome.dart';
 
 void main() {
@@ -623,39 +624,106 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shows service presets before the complete geodata catalog', (
+  testWidgets(
+    'adds a process rule directly when the app is absent from the scan',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(Vrout(initial: Routing.initial()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Добавить правило'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('По имени процесса'));
+      await tester.pumpAndSettle();
+      final input = find.byType(TextFormField);
+      await tester.enterText(input, r'D:\Portable\AnyDesk.exe');
+      await tester.tap(find.text('Добавить'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Укажите имя файла с расширением .exe.'),
+        findsOneWidget,
+      );
+      await tester.enterText(input, 'AnyDesk.exe');
+      await tester.tap(find.text('Добавить'));
+      await tester.pumpAndSettle();
+      final graph = tester.widget<RouteGraph>(find.byType(RouteGraph));
+      final rule = graph.routing.rules.single;
+      expect(rule.kind, RuleKind.process);
+      expect(rule.value, 'AnyDesk.exe');
+      expect(rule.enabled, isFalse);
+      expect(find.byType(VroutDialog), findsNothing);
+    },
+  );
+
+  testWidgets('finds installed apps, geodata categories and custom rules', (
     tester,
   ) async {
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4n2L0HwAGkAKVjgB0EgAAAABJRU5ErkJggg==',
+    );
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: RulePicker(
-            presets: const [],
-            catalog: const [],
-            onRules: () {},
-            local: const [
-              LocalRule(
-                'services',
-                'minecraft',
-                '',
-                3,
-                null,
-                displayName: 'Minecraft',
-              ),
-              LocalRule('geoip', 'us', '', 9, null),
+            presets: const [
+              RulePreset('work', 'Работа', [], ['example.com'], []),
             ],
+            geobases: _FixtureGeobases(),
+            scanApps: () async => [
+              WindowsApp('Minecraft', 'Minecraft.exe', icon: png),
+            ],
+            onRules: () {},
+            onGeobases: () {},
           ),
         ),
       ),
     );
-    expect(find.text('Minecraft'), findsOneWidget);
-    expect(find.text('US'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('Minecraft.exe'), findsOneWidget);
+    final icon = tester.widget<Image>(find.byType(Image));
+    expect((icon.image as MemoryImage).bytes, png);
+    expect(find.text('RU'), findsNothing);
     await tester.tap(find.text('Геобазы'));
+    await tester.pumpAndSettle();
+    expect(find.text('RU'), findsOneWidget);
+    await tester.tap(find.text('MetaCubeX GeoSite'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MetaCubeX GeoIP'));
     await tester.pumpAndSettle();
     expect(find.text('US'), findsOneWidget);
     expect(find.text('Minecraft'), findsNothing);
+    await tester.tap(find.text('Свои'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'example.com');
+    await tester.pumpAndSettle();
+    expect(find.text('Работа'), findsOneWidget);
+    expect(find.text('US'), findsNothing);
+
+    final rule = RouteRule(
+      'minecraft',
+      'Minecraft',
+      RuleKind.process,
+      'Minecraft.exe',
+      RouteTarget.direct,
+      icon: png,
+    ).withTarget(RouteTarget.block, enabled: true);
+    await tester.pumpWidget(
+      Vrout(
+        initial: Routing.initial().copyWith(
+          rules: [RouteRule.fromJson(rule.toJson())],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final blockIcon = tester.widget<Image>(
+      find.descendant(
+        of: find.byType(RouteGraph),
+        matching: find.byType(Image),
+      ),
+    );
+    expect((blockIcon.image as MemoryImage).bytes, png);
   });
 
   testWidgets('the sidebar edge toggles the menu and tabs cross-fade', (
@@ -1349,4 +1417,16 @@ void main() {
       expect(find.text('Домен'), findsOneWidget);
     },
   );
+}
+
+class _FixtureGeobases extends GeoRepository {
+  _FixtureGeobases() : super('.');
+
+  @override
+  Future<List<GeoSource>> sources() async => GeoSource.defaults;
+
+  @override
+  Future<List<GeoCategory>> categories(GeoSource source) async => [
+    (tag: source.kind == GeoKind.geosite ? 'ru' : 'us', count: 3),
+  ];
 }

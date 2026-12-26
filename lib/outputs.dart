@@ -1,10 +1,10 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
-import 'github_updates.dart';
+
+import 'geobases.dart';
+import 'glass_select.dart';
 
 import 'graph.dart';
-import 'local_rules.dart';
+import 'windows_apps.dart';
 import 'routing.dart';
 import 'theme.dart';
 import 'vrout_dialog.dart';
@@ -110,231 +110,309 @@ class _OutputPickerState extends State<OutputPicker> {
   }
 }
 
+enum _RuleTab { apps, geo, custom }
+
+typedef _RulePickerRow = ({
+  Object choice,
+  String title,
+  String subtitle,
+  IconData icon,
+  List<String> search,
+});
+
 class RulePicker extends StatefulWidget {
   const RulePicker({
     super.key,
     required this.presets,
-    required this.catalog,
+    required this.geobases,
     required this.onRules,
-    this.onDownload,
-    this.local = const [],
-    this.loading = false,
+    required this.onGeobases,
+    this.scanApps = scanWindowsApps,
   });
+
   final List<RulePreset> presets;
-  final List<ReadyRule> catalog;
-  final List<LocalRule> local;
-  final VoidCallback onRules;
-  final VoidCallback? onDownload;
-  final bool loading;
+  final GeoRepository geobases;
+  final VoidCallback onRules, onGeobases;
+  final Future<List<WindowsApp>> Function() scanApps;
 
   @override
   State<RulePicker> createState() => _RulePickerState();
 }
 
 class _RulePickerState extends State<RulePicker> {
+  final search = TextEditingController();
+  _RuleTab tab = _RuleTab.apps;
   String query = '';
-  bool ready = true;
-  bool browseGeodata = false;
-  Timer? localSearch;
-  Future<void> localSearchQueue = Future.value();
-  int searchId = 0;
-  Set<String> localMatches = {};
-  bool searching = false;
-  bool get hasServices => widget.local.any((rule) => rule.isService);
-  Iterable<LocalRule> get visibleLocal => !hasServices
-      ? widget.local
-      : widget.local.where((rule) => rule.isService != browseGeodata);
-
-  @override
-  void didUpdateWidget(covariant RulePicker oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.local != widget.local) findLocal();
-  }
+  late Future<List<WindowsApp>> apps = widget.scanApps();
+  Future<List<GeoSource>>? sources;
+  Future<List<GeoCategory>>? categories;
+  GeoSource? selected;
 
   @override
   void dispose() {
-    localSearch?.cancel();
+    search.dispose();
     super.dispose();
   }
 
-  void findLocal() {
-    localSearch?.cancel();
-    final id = ++searchId;
-    localMatches = {};
-    final rules = visibleLocal.toList();
-    searching = ready && query.isNotEmpty && rules.isNotEmpty;
-    if (!searching) return;
-    final text = query;
-    localSearch = Timer(const Duration(milliseconds: 180), () {
-      localSearchQueue = localSearchQueue.then((_) async {
-        if (!mounted || id != searchId) return;
-        var matches = <String>{};
-        try {
-          matches = await LocalRule.search(rules, text);
-        } catch (_) {
-          // Name matches remain available when a rule file cannot be searched.
-        }
-        if (mounted && id == searchId) {
-          setState(() {
-            localMatches = matches;
-            searching = false;
-          });
-        }
-      });
-    });
+  Future<List<GeoSource>> loadSources() async {
+    final list = await widget.geobases.sources();
+    if (mounted && list.isNotEmpty) selectSource(list.first);
+    return list;
+  }
+
+  void selectSource(GeoSource source) => setState(() {
+    selected = source;
+    categories = widget.geobases.categories(source);
+    categories!.ignore();
+  });
+
+  Future<void> addProcess() async {
+    final app = await showVroutDialog<WindowsApp>(
+      context: context,
+      builder: (_) => _ProcessRuleDialog(
+        initial: WindowsApp.validProcess(query) ? query : '',
+      ),
+    );
+    if (mounted && app != null) Navigator.pop(context, app);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    bool matches(Iterable<String> fields) =>
-        fields.any((field) => field.toLowerCase().contains(query));
-    final customResults = ready
-        ? const <RulePreset>[]
-        : widget.presets
-              .where(
-                (preset) => matches([
-                  preset.name,
-                  ...preset.ips,
-                  ...preset.domains,
-                  ...preset.processes,
-                ]),
-              )
-              .toList();
-    final readyResults = !ready || (hasServices && !browseGeodata)
-        ? const <ReadyRule>[]
-        : widget.catalog
-              .where(
-                (rule) => matches([
-                  rule.name,
-                  rule.id,
-                  ...rule.entries.map((entry) => entry.split(',')[1]),
-                ]),
-              )
-              .toList();
-    final localResults = !ready
-        ? const <LocalRule>[]
-        : visibleLocal
-              .where(
-                (rule) =>
-                    matches([rule.name, rule.tag, rule.group]) ||
-                    localMatches.contains(rule.id),
-              )
-              .toList();
-    return PickerDialog(
-      icon: Icons.rule_rounded,
-      title: 'Добавить правило',
-      searchHint: 'Поиск по правилам',
-      onSearch: (text) => setState(() {
-        query = text;
-        findLocal();
-      }),
-      tabs: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('Готовые')),
-              ButtonSegment(value: false, label: Text('Свои')),
-            ],
-            selected: {ready},
-            onSelectionChanged: (value) => setState(() {
-              ready = value.single;
-              findLocal();
-            }),
-            showSelectedIcon: false,
-          ),
-          if (ready && hasServices) ...[
-            const SizedBox(height: 6),
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Сервисы')),
-                ButtonSegment(value: true, label: Text('Геобазы')),
-              ],
-              selected: {browseGeodata},
-              showSelectedIcon: false,
-              onSelectionChanged: (value) => setState(() {
-                browseGeodata = value.single;
-                findLocal();
-              }),
+  Widget build(BuildContext context) => switch (tab) {
+    _RuleTab.apps => FutureBuilder(
+      future: apps,
+      builder: (context, snapshot) => dialog(
+        [
+          for (final app in snapshot.data ?? const <WindowsApp>[])
+            (
+              choice: app,
+              title: app.name,
+              subtitle: app.process,
+              icon: Icons.desktop_windows_outlined,
+              search: [app.name, app.process],
+            ),
+        ],
+        empty: snapshot.hasError
+            ? 'Не удалось прочитать список приложений Windows.'
+            : snapshot.connectionState != ConnectionState.done
+            ? 'Ищем установленные приложения…'
+            : snapshot.data?.isEmpty == true
+            ? 'Windows не вернула список приложений. Имя процесса можно указать в своих правилах.'
+            : 'Приложения не найдены',
+        extra: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              onPressed: addProcess,
+              child: const Text('По имени процесса'),
+            ),
+            IconButton(
+              tooltip: 'Пересканировать приложения',
+              onPressed: snapshot.connectionState != ConnectionState.done
+                  ? null
+                  : () => setState(() => apps = widget.scanApps()),
+              icon: const Icon(Icons.refresh_rounded),
             ),
           ],
-        ],
+        ),
       ),
-      count: ready
-          ? readyResults.length + localResults.length
-          : customResults.length,
-      noResults: !ready && widget.presets.isEmpty
+    ),
+    _RuleTab.geo => FutureBuilder(
+      future: sources,
+      builder: (context, available) => FutureBuilder(
+        future: categories,
+        builder: (context, snapshot) {
+          final source = selected;
+          final rows = <_RulePickerRow>[
+            if (source != null &&
+                snapshot.connectionState == ConnectionState.done)
+              for (final category in snapshot.data ?? const <GeoCategory>[])
+                (
+                  choice: (source: source, category: category),
+                  title: category.tag.toUpperCase(),
+                  subtitle: '${source.kind.title} · ${category.count} условий',
+                  icon: Icons.public_rounded,
+                  search: [category.tag],
+                ),
+          ];
+          final error = snapshot.error ?? available.error;
+          return dialog(
+            rows,
+            empty: error != null
+                ? (error is FormatException
+                      ? error.message
+                      : 'Не удалось загрузить геобазу. Проверьте подключение.')
+                : snapshot.connectionState != ConnectionState.done
+                ? 'Загружаем категории геобазы…'
+                : 'Категории не найдены',
+            footer: source == null || available.data == null
+                ? null
+                : GlassSelect<String>(
+                    key: ValueKey(source.id),
+                    initialValue: source.id,
+                    decoration: const InputDecoration(labelText: 'Геобаза'),
+                    items: [
+                      for (final item in available.data!)
+                        DropdownMenuItem(
+                          value: item.id,
+                          child: Text(item.name),
+                        ),
+                    ],
+                    onChanged: (id) {
+                      if (id != null && id != source.id) {
+                        selectSource(
+                          available.data!.firstWhere((item) => item.id == id),
+                        );
+                      }
+                    },
+                  ),
+            extra: TextButton(
+              onPressed: widget.onGeobases,
+              child: const Text('Настроить геобазы'),
+            ),
+          );
+        },
+      ),
+    ),
+    _RuleTab.custom => dialog(
+      [
+        for (final preset in widget.presets)
+          (
+            choice: preset,
+            title: preset.name,
+            subtitle: [
+              if (preset.ips.isNotEmpty) 'IP · ${preset.ips.length}',
+              if (preset.domains.isNotEmpty)
+                'Домены · ${preset.domains.length}',
+              if (preset.processes.isNotEmpty)
+                'Процессы · ${preset.processes.length}',
+            ].join('   '),
+            icon: Icons.alt_route_rounded,
+            search: [
+              preset.name,
+              ...preset.ips,
+              ...preset.domains,
+              ...preset.processes,
+            ],
+          ),
+      ],
+      empty: widget.presets.isEmpty
           ? 'Создайте правило во вкладке «Свои правила».'
-          : ready && widget.loading
-          ? 'Загрузка списков…'
-          : ready && searching
-          ? 'Ищем в локальных списках…'
-          : ready && widget.catalog.isEmpty && widget.local.isEmpty
-          ? 'Скачайте готовые списки с GitHub.'
           : 'Правила не найдены',
-      extraAction:
-          ready &&
-              !widget.loading &&
-              widget.catalog.isEmpty &&
-              widget.local.isEmpty
-          ? FilledButton(
-              onPressed: widget.onDownload,
-              child: const Text('Скачать списки'),
-            )
-          : !ready && widget.presets.isEmpty
-          ? FilledButton(
+      extra: widget.presets.isEmpty
+          ? TextButton(
               onPressed: widget.onRules,
               child: const Text('Открыть свои правила'),
             )
           : null,
+    ),
+  };
+
+  Widget dialog(
+    List<_RulePickerRow> rows, {
+    required String empty,
+    Widget? footer,
+    Widget? extra,
+  }) {
+    final results = rows
+        .where(
+          (row) =>
+              row.search.any((field) => field.toLowerCase().contains(query)),
+        )
+        .toList();
+    return PickerDialog(
+      icon: Icons.rule_rounded,
+      title: 'Добавить правило',
+      searchHint: switch (tab) {
+        _RuleTab.apps => 'Поиск по приложению или процессу',
+        _RuleTab.geo => 'Поиск по категориям геобазы',
+        _RuleTab.custom => 'Поиск по своим правилам',
+      },
+      onSearch: (text) => setState(() => query = text),
+      searchController: search,
+      tabs: SegmentedButton<_RuleTab>(
+        segments: const [
+          ButtonSegment(value: _RuleTab.apps, label: Text('Приложения')),
+          ButtonSegment(value: _RuleTab.geo, label: Text('Геобазы')),
+          ButtonSegment(value: _RuleTab.custom, label: Text('Свои')),
+        ],
+        selected: {tab},
+        showSelectedIcon: false,
+        onSelectionChanged: (value) => setState(() {
+          tab = value.single;
+          if (tab == _RuleTab.geo) sources ??= loadSources();
+        }),
+      ),
+      footer: footer,
+      extraAction: extra,
+      count: results.length,
+      noResults: empty,
       itemBuilder: (context, index) {
-        if (ready) {
-          if (index >= readyResults.length) {
-            final rule = localResults[index - readyResults.length];
-            return GraphNode(
-              height: 62,
-              icon: rule.group == 'geoip'
-                  ? Icons.public_rounded
-                  : Icons.language_rounded,
-              image: rule.icon,
-              title: rule.name,
-              subtitle: rule.subtitle,
-              color: colors.primary,
-              tint: colors.primaryContainer,
-              onTap: () => Navigator.pop(context, rule),
-            );
-          }
-          final rule = readyResults[index];
-          return GraphNode(
-            height: 62,
-            icon: Icons.list_alt_rounded,
-            image: rule.icon,
-            title: rule.name,
-            subtitle: 'Условий · ${rule.entries.length}',
-            color: colors.primary,
-            tint: colors.primaryContainer,
-            onTap: () => Navigator.pop(context, rule),
-          );
-        }
-        final preset = customResults[index];
+        final row = results[index];
+        final choice = row.choice;
+        final colors = Theme.of(context).colorScheme;
         return GraphNode(
           height: 62,
-          icon: Icons.alt_route_rounded,
-          title: preset.name,
-          subtitle: [
-            if (preset.ips.isNotEmpty) 'IP ? ${preset.ips.length}',
-            if (preset.domains.isNotEmpty) 'Домены · ${preset.domains.length}',
-            if (preset.processes.isNotEmpty)
-              'Процессы · ${preset.processes.length}',
-          ].join('   '),
+          icon: row.icon,
+          image: choice is WindowsApp ? choice.icon : null,
+          title: row.title,
+          subtitle: row.subtitle,
           color: colors.primary,
           tint: colors.primaryContainer,
-          onTap: () => Navigator.pop(context, preset),
+          onTap: () => Navigator.pop(context, choice),
         );
       },
     );
   }
+}
+
+class _ProcessRuleDialog extends StatefulWidget {
+  const _ProcessRuleDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_ProcessRuleDialog> createState() => _ProcessRuleDialogState();
+}
+
+class _ProcessRuleDialogState extends State<_ProcessRuleDialog> {
+  final form = GlobalKey<FormState>();
+  late final executable = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    executable.dispose();
+    super.dispose();
+  }
+
+  void submit() {
+    if (!form.currentState!.validate()) return;
+    final name = executable.text.trim();
+    Navigator.pop(
+      context,
+      WindowsApp(name.substring(0, name.length - 4), name),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => VroutDialog(
+    icon: Icons.desktop_windows_outlined,
+    title: const Text('Правило по имени процесса'),
+    content: Form(
+      key: form,
+      child: TextFormField(
+        autofocus: true,
+        controller: executable,
+        decoration: const InputDecoration(
+          labelText: 'Имя .exe',
+          hintText: 'AnyDesk.exe',
+        ),
+        validator: (value) => WindowsApp.validProcess(value ?? '')
+            ? null
+            : 'Укажите имя файла с расширением .exe.',
+        onFieldSubmitted: (_) => submit(),
+      ),
+    ),
+    actions: [FilledButton(onPressed: submit, child: const Text('Добавить'))],
+  );
 }
 
 class PickerDialog extends StatelessWidget {
@@ -350,6 +428,8 @@ class PickerDialog extends StatelessWidget {
     this.emptyMessage,
     this.extraAction,
     this.tabs,
+    this.footer,
+    this.searchController,
   });
 
   final String title, searchHint, noResults;
@@ -360,6 +440,8 @@ class PickerDialog extends StatelessWidget {
   final IndexedWidgetBuilder itemBuilder;
   final Widget? extraAction;
   final Widget? tabs;
+  final Widget? footer;
+  final TextEditingController? searchController;
 
   @override
   Widget build(BuildContext context) => VroutDialog(
@@ -374,39 +456,51 @@ class PickerDialog extends StatelessWidget {
           : null,
       child: emptyMessage != null
           ? Text(emptyMessage!, style: caption)
-          : CustomScrollView(
-              primary: false,
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          hintText: searchHint,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: CustomScrollView(
+                    primary: false,
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              controller: searchController,
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.search_rounded),
+                                hintText: searchHint,
+                              ),
+                              onChanged: (text) =>
+                                  onSearch(text.trim().toLowerCase()),
+                            ),
+                            const SizedBox(height: 12),
+                            if (tabs != null) ...[
+                              tabs!,
+                              const SizedBox(height: 12),
+                            ],
+                          ],
                         ),
-                        onChanged: (text) =>
-                            onSearch(text.trim().toLowerCase()),
                       ),
-                      const SizedBox(height: 12),
-                      if (tabs != null) ...[tabs!, const SizedBox(height: 12)],
+                      if (count == 0)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text(noResults, style: caption),
+                          ),
+                        )
+                      else
+                        SliverList.separated(
+                          itemCount: count,
+                          separatorBuilder: (_, _) => const SizedBox(height: 6),
+                          itemBuilder: itemBuilder,
+                        ),
                     ],
                   ),
                 ),
-                if (count == 0)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(noResults, style: caption),
-                    ),
-                  )
-                else
-                  SliverList.separated(
-                    itemCount: count,
-                    separatorBuilder: (_, _) => const SizedBox(height: 6),
-                    itemBuilder: itemBuilder,
-                  ),
+                if (footer != null) ...[const SizedBox(height: 8), footer!],
               ],
             ),
     ),

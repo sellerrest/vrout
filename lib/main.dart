@@ -15,6 +15,8 @@ import 'configurations.dart';
 import 'core_options.dart';
 import 'core_settings_page.dart';
 import 'editor.dart';
+import 'geobase_settings.dart';
+import 'geobases.dart';
 import 'github_updates.dart';
 import 'glass_surface.dart';
 import 'inbound_editor.dart';
@@ -29,6 +31,7 @@ import 'settings_page.dart';
 import 'stats_page.dart';
 import 'theme.dart';
 import 'windows_network.dart';
+import 'windows_apps.dart';
 import 'window_chrome.dart';
 import 'windows_update.dart';
 import 'versions.dart';
@@ -231,6 +234,9 @@ class _WorkspaceState extends State<Workspace> {
   final pinging = <String>{};
   Future<void> writes = Future.value();
   final github = GithubUpdates();
+  final geobases = GeoRepository(dataPath);
+  Future<List<WindowsApp>>? appScan;
+  Map<String, WindowsApp> detectedApps = {};
   late final updater = WindowsUpdate(github, Directory('$dataPath/updates'));
   late final catalogFile = File('$dataPath/rule-catalog.json');
   final releases = <UpdateComponent, BinaryRelease>{};
@@ -266,6 +272,13 @@ class _WorkspaceState extends State<Workspace> {
     if (widget.settings != null) {
       installedRulesVersion = LocalRule.installedPack(dataPath)?.version;
       unawaited(syncTray('setMinimizeToTray', widget.preferences.closeToTray));
+      if (configurations.items.any(
+        (item) => item.routing.rules.any(
+          (rule) => rule.kind == RuleKind.process && rule.icon == null,
+        ),
+      )) {
+        loadWindowsApps().ignore();
+      }
     }
     initialCatalog = Future.wait([loadCatalog(), loadLocalRules()]);
     if (widget.settings != null) {
@@ -910,32 +923,52 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
+  Future<List<WindowsApp>> loadWindowsApps() => appScan ??= scanWindowsApps()
+      .then((apps) {
+        if (mounted) {
+          setState(() {
+            detectedApps = {
+              for (final app in apps) app.process.toLowerCase(): app,
+            };
+          });
+        }
+        return apps;
+      })
+      .whenComplete(() {
+        appScan = null;
+      });
+
   Future<void> addRule() async {
     final choice = await showVroutDialog<Object>(
       context: context,
-      builder: (dialog) => FutureBuilder<void>(
-        future: initialCatalog,
-        builder: (context, load) => RulePicker(
-          presets: routing.rulePresets,
-          catalog: catalog?.items ?? [],
-          local: localRules,
-          loading:
-              catalog == null && load.connectionState != ConnectionState.done,
-          onRules: () {
-            Navigator.pop(dialog);
-            navigate(Section.rules);
-          },
-          onDownload: () {
-            Navigator.pop(dialog);
-            unawaited(openUpdate(UpdateComponent.rules));
-          },
-        ),
+      builder: (dialog) => RulePicker(
+        presets: routing.rulePresets,
+        geobases: geobases,
+        scanApps: loadWindowsApps,
+        onRules: () {
+          Navigator.pop(dialog);
+          navigate(Section.rules);
+        },
+        onGeobases: () {
+          Navigator.pop(dialog);
+          openTool(ToolPage.geobases);
+        },
       ),
     );
     if (!mounted || choice == null) return;
     final (title, kind, value, entries) = switch (choice) {
-      ReadyRule rule => (rule.name, RuleKind.ready, rule.id, rule.entries),
-      LocalRule rule => (rule.name, RuleKind.ready, rule.id, const <String>[]),
+      WindowsApp app => (
+        app.name,
+        RuleKind.process,
+        app.process,
+        const <String>[],
+      ),
+      GeoSelection geo => (
+        geo.category.tag.toUpperCase(),
+        RuleKind.geo,
+        GeoReference(geo.source.id, geo.category.tag).toString(),
+        const <String>[],
+      ),
       RulePreset rule => (
         rule.name,
         RuleKind.preset,
@@ -953,6 +986,7 @@ class _WorkspaceState extends State<Workspace> {
         RouteTarget.unassigned,
         enabled: false,
         entries: entries,
+        icon: choice is WindowsApp ? choice.icon : null,
       ),
     );
   }
@@ -1230,9 +1264,19 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<void> editRule([RouteRule? rule]) async {
-    if (rule != null && rule.kind == RuleKind.ready) {
+    if (rule != null &&
+        (rule.kind == RuleKind.ready || rule.kind == RuleKind.geo)) {
       final local = LocalRule.isLocal(rule.value);
-      final preview = local
+      final preview = rule.kind == RuleKind.geo
+          ? geobases.sources().then((sources) {
+              final reference = GeoReference.parse(rule.value);
+              final source = sources
+                  .where((item) => item.id == reference?.sourceId)
+                  .firstOrNull;
+              if (source == null || reference == null) return <String>[];
+              return [source.name, 'Категория: ${reference.tag.toUpperCase()}'];
+            })
+          : local
           ? LocalRule.preview(rule.value, dataPath)
           : Future.value(rule.entries);
       await showVroutDialog<void>(
@@ -1666,6 +1710,25 @@ class _WorkspaceState extends State<Workspace> {
                                                   availableVersions,
                                               checking: checkingUpdates,
                                               onUpdate: openUpdate,
+                                              geobases: GeobaseSettings(
+                                                repository: geobases,
+                                                onUpdate: () {
+                                                  if (mounted &&
+                                                      core.activeRouting?.rules.any(
+                                                            (rule) =>
+                                                                rule.enabled &&
+                                                                rule.kind ==
+                                                                    RuleKind
+                                                                        .geo,
+                                                          ) ==
+                                                          true) {
+                                                    setState(
+                                                      () =>
+                                                          dataNeedsApply = true,
+                                                    );
+                                                  }
+                                                },
+                                              ),
                                               core: CoreTools(
                                                 key: ValueKey((
                                                   configurations.selectedId,
@@ -2080,6 +2143,8 @@ class _WorkspaceState extends State<Workspace> {
                     for (final item in catalog?.items ?? const <ReadyRule>[])
                       item.id: ?item.icon,
                     for (final item in localRules) item.id: ?item.icon,
+                    for (final entry in detectedApps.entries)
+                      'process:${entry.key}': ?entry.value.icon,
                   },
                 ),
               ),

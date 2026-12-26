@@ -53,6 +53,12 @@ class _RuleEditorState extends State<RuleEditor> {
         legacy ? value.text.trim() : presetId,
         widget.initial.target,
         enabled: enabled,
+        icon:
+            kind == RuleKind.process &&
+                value.text.trim().toLowerCase() ==
+                    widget.initial.value.toLowerCase()
+            ? widget.initial.icon
+            : null,
       ),
     );
   }
@@ -75,6 +81,7 @@ class _RuleEditorState extends State<RuleEditor> {
       (type) =>
           type != RuleKind.preset &&
           type != RuleKind.ready &&
+          type != RuleKind.geo &&
           type != RuleKind.dns &&
           type != RuleKind.wildcard,
     );
@@ -325,8 +332,7 @@ class _RulePresetEditorState extends State<RulePresetEditor> {
       widget.initial.name.isEmpty ? 'Новое правило' : 'Изменить правило',
     ),
     icon: Icons.rule_rounded,
-    description:
-        'Вводите условия с новой строки или через запятую. Срабатывает любое совпадение.',
+    description: 'Вводите условия с новой строки или через запятую. Срабатывает любое совпадение.',
     content: Form(
       key: form,
       child: Column(

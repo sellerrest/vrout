@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'core_options.dart';
 import 'subscription_metadata.dart';
@@ -16,6 +17,7 @@ enum RuleKind {
   wildcard('Поддомены', 'DOMAIN-WILDCARD', '*.example.com'),
   preset('Сохранённое правило', '', ''),
   ready('Готовый список', '', ''),
+  geo('Геобаза', '', ''),
   dns('DNS-запросы', 'DST-PORT', '');
 
   const RuleKind(this.label, this.code, this.hint);
@@ -174,12 +176,14 @@ class RouteRule {
     this.target, {
     this.enabled = true,
     this.entries = const [],
+    this.icon,
   });
   final String id, title, value;
   final RuleKind kind;
   final RouteTarget target;
   final bool enabled;
   final List<String> entries;
+  final Uint8List? icon;
 
   RouteRule withTarget(RouteTarget next, {required bool enabled}) => RouteRule(
     id,
@@ -189,6 +193,7 @@ class RouteRule {
     next,
     enabled: enabled,
     entries: entries,
+    icon: icon,
   );
 
   RouteRule withEntries(List<String> next) => RouteRule(
@@ -199,6 +204,7 @@ class RouteRule {
     target,
     enabled: enabled,
     entries: next,
+    icon: icon,
   );
 
   Map<String, dynamic> toJson() => {
@@ -209,6 +215,7 @@ class RouteRule {
     'target': target.key,
     'enabled': enabled,
     if (entries.isNotEmpty) 'entries': entries,
+    if (icon case final bytes?) 'icon': base64Encode(bytes),
   };
 
   factory RouteRule.fromJson(Map<String, dynamic> json) => RouteRule(
@@ -219,7 +226,17 @@ class RouteRule {
     RouteTarget.fromKey(json['target']),
     enabled: json['enabled'],
     entries: (json['entries'] as List?)?.cast<String>() ?? const [],
+    icon: _decodeIcon(json['icon']),
   );
+
+  static Uint8List? _decodeIcon(Object? value) {
+    if (value is! String || value.isEmpty || value.length > 65536) return null;
+    try {
+      return base64Decode(value);
+    } on FormatException {
+      return null;
+    }
+  }
 }
 
 class VpnNode {
@@ -603,6 +620,7 @@ class Routing {
           ? 'Локальный список'
           : 'Готовый список · ${rule.entries.length}',
     RuleKind.dns => 'TCP и UDP · порт 53',
+    RuleKind.geo => 'Категория геобазы',
     _ => rule.value,
   };
 

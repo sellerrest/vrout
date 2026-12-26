@@ -16,6 +16,7 @@ enum ToolPage {
   theme('Тема', 'Theme', Icons.palette_outlined),
   shortcuts('Горячие клавиши', 'Keyboard shortcuts', Icons.keyboard_outlined),
   general('Общие', 'General', Icons.settings_outlined),
+  geobases('Геобазы', 'Geodata', Icons.public_outlined),
   about('О приложении', 'About', Icons.info_outline_rounded);
 
   const ToolPage(this.russian, this.english, this.icon);
@@ -41,6 +42,7 @@ class SettingsPage extends StatelessWidget {
     required this.preferences,
     required this.onChange,
     required this.core,
+    required this.geobases,
     required this.versions,
     required this.availableVersions,
     required this.checking,
@@ -51,7 +53,7 @@ class SettingsPage extends StatelessWidget {
   final ValueChanged<ToolPage?> onOpen;
   final AppPreferences preferences;
   final ValueChanged<AppPreferences> onChange;
-  final Widget core;
+  final Widget core, geobases;
   final Map<UpdateComponent, String> versions, availableVersions;
   final Set<UpdateComponent> checking;
   final ValueChanged<UpdateComponent> onUpdate;
@@ -98,6 +100,7 @@ class SettingsPage extends StatelessWidget {
               _row(context, ToolPage.theme, preferences.fontFamily),
               _row(context, ToolPage.shortcuts),
               _row(context, ToolPage.general),
+              _row(context, ToolPage.geobases),
             ]),
             const SizedBox(height: 23),
             _group(uiText(context, 'Другое', 'Other'), [
@@ -117,6 +120,7 @@ class SettingsPage extends StatelessWidget {
         ]),
         ToolPage.theme => _theme(context),
         ToolPage.shortcuts => _shortcuts(context),
+        ToolPage.geobases => geobases,
         ToolPage.general => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
